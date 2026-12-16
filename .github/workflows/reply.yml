@@ -1,9 +1,19 @@
 name: reply
-run-name: reply ${{ inputs.request_id }}
+run-name: ${{ inputs.mode || 'proactive' }} ${{ inputs.request_id || 'cron' }}
 
 on:
+  schedule:
+    - cron: "17 * * * *"   # 한 시간마다 선톡·전화 걸지 정함 (친구 편집에서 켠 캐릭터만)
   workflow_dispatch:
     inputs:
+      mode:
+        description: "chat · call · stickers · proactive"
+        required: false
+        default: "chat"
+      room:
+        description: "캐릭터 id"
+        required: false
+        default: ""
       request_id:
         description: "앱이 넣는 요청 번호"
         required: false
@@ -13,13 +23,13 @@ permissions:
   contents: write
 
 concurrency:
-  group: reply
+  group: reply-${{ inputs.room || inputs.mode || 'cron' }}
   cancel-in-progress: false
 
 jobs:
   reply:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,4 +46,7 @@ jobs:
         env:
           AI_API_KEY: ${{ secrets.AI_API_KEY }}
           VAULT_KEY: ${{ secrets.VAULT_KEY }}
-        run: python .github/scripts/reply.py
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          MODE: ${{ inputs.mode || 'proactive' }}
+          ROOM: ${{ inputs.room }}
+        run: python .github/scripts/reply.py "$MODE" --room "$ROOM"
