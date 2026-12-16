@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#F7F5EC">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="유리">
+  <title>유리</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="icon" type="image/png" href="icon-192.png">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- 처음 설정 -->
+  <section id="setup" class="screen" hidden>
+    <div class="setup-wrap">
+      <h1 class="setup-title">처음 설정</h1>
+      <p class="setup-desc">이 기기에만 저장돼요.</p>
+
+      <label class="field">
+        <span>저장소 이름</span>
+        <input id="setupRepo" type="text" placeholder="아이디/저장소" autocapitalize="off" autocorrect="off" spellcheck="false">
+      </label>
+
+      <label class="field">
+        <span>GitHub 토큰</span>
+        <input id="setupToken" type="password" placeholder="github_pat_..." autocapitalize="off" autocorrect="off" spellcheck="false">
+      </label>
+
+      <label class="field">
+        <span>암호 열쇠</span>
+        <input id="setupKey" type="text" placeholder="base64 32바이트" autocapitalize="off" autocorrect="off" spellcheck="false">
+      </label>
+      <div class="btn-row">
+        <button id="genKeyBtn" class="btn ghost" type="button">새 열쇠 만들기</button>
+        <button id="copyKeyBtn" class="btn ghost" type="button">열쇠 복사</button>
+      </div>
+      <p class="hint">열쇠는 저장소 Secrets의 VAULT_KEY와 같은 값이어야 해요. 메모장에도 따로 적어두세요.</p>
+
+      <p id="setupError" class="error" hidden></p>
+      <button id="connectBtn" class="btn primary wide" type="button">연결하기</button>
+    </div>
+  </section>
+
+  <!-- 채팅 -->
+  <section id="chat" class="screen" hidden>
+    <header class="topbar">
+      <div class="topbar-title" id="chatTitle">표유리</div>
+      <button id="openSettings" class="icon-btn" type="button" aria-label="설정">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
+      </button>
+    </header>
+
+    <main id="messages" class="messages"></main>
+
+    <footer class="composer">
+      <textarea id="input" rows="1" placeholder="메시지 입력"></textarea>
+      <button id="sendBtn" class="send-btn" type="button" aria-label="보내기" disabled>
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M3.4 20.4 21 12 3.4 3.6l-.1 6.5L15 12 3.3 13.9z"/></svg>
+      </button>
+    </footer>
+  </section>
+
+  <!-- 설정 -->
+  <section id="settings" class="screen" hidden>
+    <header class="topbar">
+      <button id="closeSettings" class="icon-btn" type="button" aria-label="뒤로">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 5 8 12 15 19"/></svg>
+      </button>
+      <div class="topbar-title">설정</div>
+      <button id="saveSettings" class="text-btn" type="button">저장</button>
+    </header>
+
+    <div class="settings-body">
+      <div class="avatar-edit">
+        <div id="avatarPreview" class="avatar big"></div>
+        <div class="btn-row">
+          <label class="btn ghost">프사 고르기<input id="avatarInput" type="file" accept="image/*" hidden></label>
+          <button id="avatarClear" class="btn ghost" type="button">지우기</button>
+        </div>
+      </div>
+
+      <label class="field">
+        <span>캐릭터 이름</span>
+        <input id="setCharName" type="text">
+      </label>
+
+      <label class="field">
+        <span>내 이름</span>
+        <input id="setMyName" type="text">
+      </label>
+
+      <label class="field">
+        <span>캐릭터 프롬프트</span>
+        <textarea id="setPrompt" rows="8"></textarea>
+      </label>
+
+      <label class="field">
+        <span>말투 예시</span>
+        <textarea id="setExamples" rows="5"></textarea>
+      </label>
+
+      <label class="field">
+        <span>시간대</span>
+        <select id="setTimezone"></select>
+      </label>
+
+      <label class="field">
+        <span>말풍선 최대 개수</span>
+        <input id="setMaxBubbles" type="number" min="1" max="10" inputmode="numeric">
+      </label>
+
+      <label class="field">
+        <span>AI 종류</span>
+        <select id="setProvider">
+          <option value="claude">Claude</option>
+          <option value="openai">OpenAI</option>
+        </select>
+      </label>
+
+      <label class="field">
+        <span>모델 이름</span>
+        <input id="setModel" type="text" autocapitalize="off" autocorrect="off" spellcheck="false">
+      </label>
+
+      <p id="settingsMsg" class="hint" hidden></p>
+
+      <div class="divider-title">연결</div>
+      <p class="hint" id="repoInfo"></p>
+      <button id="resetConnection" class="btn ghost wide" type="button">연결 다시 설정</button>
+    </div>
+  </section>
+
+</div>
+<script src="app.js"></script>
+</body>
+</html>
