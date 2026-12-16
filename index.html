@@ -3,7 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#F7F5EC">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -12,133 +14,249 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="icon" type="image/png" href="icon-192.png">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div id="app">
 
-  <!-- 처음 설정 -->
-  <section id="setup" class="screen" hidden>
-    <div class="setup-wrap">
-      <h1 class="setup-title">처음 설정</h1>
-      <p class="setup-desc">이 기기에만 저장돼요.</p>
-
-      <label class="field">
-        <span>저장소 이름</span>
-        <input id="setupRepo" type="text" placeholder="아이디/저장소" autocapitalize="off" autocorrect="off" spellcheck="false">
-      </label>
-
-      <label class="field">
-        <span>GitHub 토큰</span>
-        <input id="setupToken" type="password" placeholder="github_pat_..." autocapitalize="off" autocorrect="off" spellcheck="false">
-      </label>
-
-      <label class="field">
-        <span>암호 열쇠</span>
-        <input id="setupKey" type="text" placeholder="base64 32바이트" autocapitalize="off" autocorrect="off" spellcheck="false">
-      </label>
-      <div class="btn-row">
-        <button id="genKeyBtn" class="btn ghost" type="button">새 열쇠 만들기</button>
-        <button id="copyKeyBtn" class="btn ghost" type="button">열쇠 복사</button>
+  <!-- ================= 처음 설정 ================= -->
+  <section id="setup" class="screen grouped" hidden>
+    <div class="scroll pad">
+      <h1 class="big-title">처음 설정</h1>
+      <p class="foot">이 기기에만 저장돼요.</p>
+      <div class="group">
+        <label class="cell"><span>저장소 이름</span>
+          <input id="setupRepo" type="text" placeholder="아이디/저장소" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+        <label class="cell"><span>GitHub 토큰</span>
+          <input id="setupToken" type="password" placeholder="github_pat_..." autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+        <label class="cell"><span>암호 열쇠</span>
+          <input id="setupKey" type="text" placeholder="base64 32바이트" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
       </div>
-      <p class="hint">열쇠는 저장소 Secrets의 VAULT_KEY와 같은 값이어야 해요. 메모장에도 따로 적어두세요.</p>
-
+      <div class="group">
+        <button id="genKeyBtn" class="cell link" type="button">새 열쇠 만들기</button>
+        <button id="copyKeyBtn" class="cell link" type="button">열쇠 복사</button>
+      </div>
+      <p class="foot">열쇠는 저장소 Secrets의 VAULT_KEY와 같은 값이어야 해요. 메모장에도 따로 적어두세요.</p>
       <p id="setupError" class="error" hidden></p>
-      <button id="connectBtn" class="btn primary wide" type="button">연결하기</button>
+      <button id="connectBtn" class="big-btn" type="button">연결하기</button>
     </div>
   </section>
 
-  <!-- 채팅 -->
-  <section id="chat" class="screen" hidden>
-    <header class="topbar">
-      <div class="topbar-title" id="chatTitle">표유리</div>
-      <button id="openSettings" class="icon-btn" type="button" aria-label="설정">
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
-      </button>
+  <!-- ================= 메시지 목록 ================= -->
+  <section id="vRooms" class="screen" hidden>
+    <header class="navbar">
+      <button id="openSettingsBtn" class="nav-text" type="button">설정</button>
+      <div class="nav-title"></div>
+      <button id="composeBtn" class="nav-icon" type="button" aria-label="새 메시지">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/><path d="M18.4 2.6a2 2 0 0 1 2.9 2.9L12 14.8l-3.6.8.8-3.6z"/></svg></button>
     </header>
-
-    <main id="messages" class="messages"></main>
-
-    <footer class="composer">
-      <textarea id="input" rows="1" placeholder="메시지 입력"></textarea>
-      <button id="sendBtn" class="send-btn" type="button" aria-label="보내기" disabled>
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M3.4 20.4 21 12 3.4 3.6l-.1 6.5L15 12 3.3 13.9z"/></svg>
-      </button>
-    </footer>
+    <div class="scroll">
+      <h1 class="big-title list-title">메시지</h1>
+      <div class="search-field"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>
+        <input id="roomSearch" type="search" placeholder="검색" autocomplete="off"></div>
+      <div id="roomList"></div>
+    </div>
   </section>
 
-  <!-- 설정 -->
-  <section id="settings" class="screen" hidden>
-    <header class="topbar">
-      <button id="closeSettings" class="icon-btn" type="button" aria-label="뒤로">
-        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 5 8 12 15 19"/></svg>
-      </button>
-      <div class="topbar-title">설정</div>
-      <button id="saveSettings" class="text-btn" type="button">저장</button>
+  <!-- ================= 설정 ================= -->
+  <section id="vSettings" class="screen grouped" hidden>
+    <header class="navbar">
+      <button id="settingsBack" class="nav-back" type="button">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 5 8 12 15 19"/></svg>메시지</button>
+      <div class="nav-title">설정</div>
+      <button id="saveSettings" class="nav-text bold" type="button">저장</button>
     </header>
+    <div class="scroll pad">
+      <div class="group-label">기본</div>
+      <div class="group">
+        <label class="cell"><span>시간대</span><select id="setTimezone"></select></label>
+        <label class="cell"><span>말풍선 최대 개수</span><input id="setMaxBubbles" type="number" min="1" max="10" inputmode="numeric"></label>
+      </div>
+      <div class="group-label">AI</div>
+      <div class="group">
+        <label class="cell"><span>AI 종류</span>
+          <select id="setProvider"><option value="claude">Claude</option><option value="openai">OpenAI</option></select></label>
+        <label class="cell"><span>모델 이름</span><input id="setModel" type="text" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+        <label class="cell"><span>유튜브 읽는 Gemini 모델</span><input id="setGeminiModel" type="text" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+      </div>
+      <div class="group-label">선톡 · 전화가 오는 시간</div>
+      <div class="group">
+        <label class="cell"><span>부터 (시)</span><input id="setActiveFrom" type="number" min="0" max="23" inputmode="numeric"></label>
+        <label class="cell"><span>까지 (시)</span><input id="setActiveTo" type="number" min="1" max="24" inputmode="numeric"></label>
+      </div>
+      <p id="settingsMsg" class="foot" hidden></p>
+      <div class="group-label">알림</div>
+      <div class="group"><button id="pushBtn" class="cell link" type="button">이 기기에서 알림 켜기</button></div>
+      <p class="foot" id="pushState"></p>
+      <div class="group-label">이모티콘</div>
+      <div class="group"><button id="openStickers" class="cell link chev" type="button">이모티콘 관리</button></div>
+      <div class="group-label">연결</div>
+      <div class="group"><button id="resetConnection" class="cell link" type="button">연결 다시 설정</button></div>
+      <p class="foot" id="repoInfo"></p>
+    </div>
+  </section>
 
-    <div class="settings-body">
+  <!-- ================= 채팅방 ================= -->
+  <section id="vChat" class="screen" hidden>
+    <header class="chatbar">
+      <button id="chatBack" class="nav-back" type="button" aria-label="뒤로">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 5 8 12 15 19"/></svg><i id="backBadge" class="back-badge" hidden></i></button>
+      <button id="chatHead" class="chat-head" type="button">
+        <div id="chatAvatar" class="avatar"></div>
+        <span><b id="chatTitle"></b><svg viewBox="0 0 24 24" width="9" height="9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><polyline points="9 5 16 12 9 19"/></svg></span>
+      </button>
+      <div class="chat-actions">
+        <button id="chatSearchBtn" class="nav-icon" type="button" aria-label="검색">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg></button>
+        <button id="chatCallBtn" class="nav-icon" type="button" aria-label="전화">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M5 4h3.5l1.5 4.5-2.2 1.4a11 11 0 0 0 6.3 6.3l1.4-2.2L20 15.5V19a1.5 1.5 0 0 1-1.6 1.5C10.6 20 4 13.4 3.5 5.6A1.5 1.5 0 0 1 5 4z"/></svg></button>
+      </div>
+    </header>
+    <div id="searchBar" class="searchbar" hidden>
+      <div class="search-field slim"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>
+        <input id="searchInput" type="search" placeholder="대화 검색" autocomplete="off"></div>
+      <span id="searchCount" class="search-count"></span>
+      <button id="searchUp" class="nav-icon" type="button" aria-label="이전">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><polyline points="6 15 12 9 18 15"/></svg></button>
+      <button id="searchDown" class="nav-icon" type="button" aria-label="다음">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg></button>
+      <button id="searchClose" class="nav-text" type="button">취소</button>
+    </div>
+    <main id="messages" class="messages"></main>
+    <footer class="composer">
+      <button id="plusBtn" class="plus-btn" type="button" aria-label="게임">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+      <div class="input-pill">
+        <textarea id="input" rows="1" placeholder="메시지"></textarea>
+        <button id="stickerBtn" class="emo-btn" type="button" aria-label="이모티콘">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.6 14.2c.9 1.3 2 1.9 3.4 1.9s2.5-.6 3.4-1.9"/><circle cx="9.3" cy="10" r=".9" fill="currentColor" stroke="none"/><circle cx="14.7" cy="10" r=".9" fill="currentColor" stroke="none"/></svg></button>
+        <button id="sendBtn" class="send-btn" type="button" aria-label="보내기" disabled>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+      </div>
+    </footer>
+    <div id="stickerPanel" class="sticker-panel" hidden></div>
+  </section>
+
+  <!-- ================= 캐릭터 편집 ================= -->
+  <section id="vChar" class="screen grouped" hidden>
+    <header class="navbar">
+      <button id="charBack" class="nav-text" type="button">취소</button>
+      <div class="nav-title" id="charTitle">친구</div>
+      <button id="charSave" class="nav-text bold" type="button">완료</button>
+    </header>
+    <div class="scroll pad">
       <div class="avatar-edit">
-        <div id="avatarPreview" class="avatar big"></div>
-        <div class="btn-row">
-          <label class="btn ghost">프사 고르기<input id="avatarInput" type="file" accept="image/*" hidden></label>
-          <button id="avatarClear" class="btn ghost" type="button">지우기</button>
+        <div id="avatarPreview" class="avatar huge"></div>
+        <div class="row-links">
+          <label class="link-btn">사진 고르기<input id="avatarInput" type="file" accept="image/*" hidden></label>
+          <button id="avatarClear" class="link-btn" type="button">지우기</button>
         </div>
       </div>
-
-      <label class="field">
-        <span>캐릭터 이름</span>
-        <input id="setCharName" type="text">
-      </label>
-
-      <label class="field">
-        <span>내 이름</span>
-        <input id="setMyName" type="text">
-      </label>
-
-      <label class="field">
-        <span>캐릭터 프롬프트</span>
-        <textarea id="setPrompt" rows="8"></textarea>
-      </label>
-
-      <label class="field">
-        <span>말투 예시</span>
-        <textarea id="setExamples" rows="5"></textarea>
-      </label>
-
-      <label class="field">
-        <span>시간대</span>
-        <select id="setTimezone"></select>
-      </label>
-
-      <label class="field">
-        <span>말풍선 최대 개수</span>
-        <input id="setMaxBubbles" type="number" min="1" max="10" inputmode="numeric">
-      </label>
-
-      <label class="field">
-        <span>AI 종류</span>
-        <select id="setProvider">
-          <option value="claude">Claude</option>
-          <option value="openai">OpenAI</option>
-        </select>
-      </label>
-
-      <label class="field">
-        <span>모델 이름</span>
-        <input id="setModel" type="text" autocapitalize="off" autocorrect="off" spellcheck="false">
-      </label>
-
-      <p id="settingsMsg" class="hint" hidden></p>
-
-      <div class="divider-title">연결</div>
-      <p class="hint" id="repoInfo"></p>
-      <button id="resetConnection" class="btn ghost wide" type="button">연결 다시 설정</button>
+      <div class="group">
+        <label class="cell"><span>캐릭터 이름</span><input id="cName" type="text"></label>
+      </div>
+      <div class="group-label">캐릭터 프롬프트</div>
+      <div class="group"><textarea id="cPrompt" class="cell-area" rows="8"></textarea></div>
+      <div class="group-label">말투 예시</div>
+      <div class="group"><textarea id="cExamples" class="cell-area" rows="5"></textarea></div>
+      <div class="group-label">이 캐릭터한테 나는</div>
+      <div class="group">
+        <label class="cell"><span>내 이름</span><input id="cMyName" type="text"></label>
+        <textarea id="cMyPersona" class="cell-area" rows="4" placeholder="내 설정"></textarea>
+      </div>
+      <div class="group-label">먼저 연락</div>
+      <div class="group">
+        <label class="cell"><span>선톡</span>
+          <select id="cProactive">
+            <option value="off">안 함</option><option value="low">가끔</option><option value="mid">보통</option><option value="high">자주</option>
+          </select></label>
+        <label class="cell switch-cell"><span>선톡 대신 전화도 걸기</span><input id="cCalls" type="checkbox" class="switch"></label>
+      </div>
+      <p id="charMsg" class="foot" hidden></p>
+      <div class="group"><button id="charDelete" class="cell link danger" type="button">친구 삭제</button></div>
     </div>
   </section>
 
+  <!-- ================= 이모티콘 관리 ================= -->
+  <section id="vStickers" class="screen grouped" hidden>
+    <header class="navbar">
+      <button id="stkBack" class="nav-back" type="button">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 5 8 12 15 19"/></svg>설정</button>
+      <div class="nav-title">이모티콘</div>
+      <label class="nav-text bold">추가<input id="stkInput" type="file" accept="image/*" multiple hidden></label>
+    </header>
+    <div class="scroll pad">
+      <p class="foot">사진첩에 저장해둔 이모티콘 이미지를 여러 장 골라서 추가해요. 이름을 비워두면 AI가 보고 이름을 지어줘요. 캐릭터는 이름을 보고 어떤 이모티콘인지 알아요.</p>
+      <p id="stkMsg" class="foot" hidden></p>
+      <div id="stkGrid" class="stk-manage"></div>
+      <div class="group"><button id="stkName" class="cell link" type="button">빈 이름 AI로 채우기</button></div>
+    </div>
+  </section>
+
+  <!-- ================= 통화 ================= -->
+  <section id="callScreen" class="call" hidden>
+    <div class="call-bg" id="callBg"></div>
+    <div class="call-top">
+      <button id="callMin" class="call-min" type="button" aria-label="작게">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><polyline points="5 9 12 16 19 9"/></svg></button>
+    </div>
+    <div class="call-head">
+      <div id="callAvatar" class="avatar call-av"></div>
+      <div id="callName" class="call-name"></div>
+      <div id="callTime" class="call-time"></div>
+    </div>
+    <div id="callLines" class="call-lines"></div>
+    <div class="call-bottom">
+      <div class="call-input">
+        <button id="callMic" class="call-round" type="button" aria-label="말하기" hidden>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5"/></svg></button>
+        <input id="callText" type="text" placeholder="말하기" autocomplete="off">
+        <button id="callSend" class="call-round" type="button" aria-label="보내기">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V6M6.5 11.5 12 6l5.5 5.5"/></svg></button>
+      </div>
+      <button id="callEnd" class="call-hang" type="button" aria-label="끊기">
+        <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor"><path d="M12 9c-3.2 0-6.2 1-8.6 2.8-.6.5-.7 1.3-.3 1.9l1.3 1.8c.4.6 1.2.8 1.9.5l2.4-1.1c.5-.2.8-.7.8-1.3V12a14 14 0 0 1 5 0v1.6c0 .6.3 1.1.8 1.3l2.4 1.1c.7.3 1.5.1 1.9-.5l1.3-1.8c.4-.6.3-1.4-.3-1.9A14.4 14.4 0 0 0 12 9z"/></svg></button>
+    </div>
+  </section>
+
+  <!-- 걸려온 전화 -->
+  <section id="incoming" class="call" hidden>
+    <div class="call-bg" id="inBg"></div>
+    <div class="call-head in-head">
+      <div id="inAvatar" class="avatar call-av"></div>
+      <div id="inName" class="call-name"></div>
+      <div class="call-time">음성통화</div>
+    </div>
+    <div class="in-buttons">
+      <div><button id="inDecline" class="call-hang" type="button" aria-label="거절">
+        <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor"><path d="M12 9c-3.2 0-6.2 1-8.6 2.8-.6.5-.7 1.3-.3 1.9l1.3 1.8c.4.6 1.2.8 1.9.5l2.4-1.1c.5-.2.8-.7.8-1.3V12a14 14 0 0 1 5 0v1.6c0 .6.3 1.1.8 1.3l2.4 1.1c.7.3 1.5.1 1.9-.5l1.3-1.8c.4-.6.3-1.4-.3-1.9A14.4 14.4 0 0 0 12 9z"/></svg></button><span>거절</span></div>
+      <div><button id="inAccept" class="call-hang accept" type="button" aria-label="받기">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M5 4h3.5l1.5 4.5-2.2 1.4a11 11 0 0 0 6.3 6.3l1.4-2.2L20 15.5V19a1.5 1.5 0 0 1-1.6 1.5C10.6 20 4 13.4 3.5 5.6A1.5 1.5 0 0 1 5 4z"/></svg></button><span>받기</span></div>
+    </div>
+  </section>
+
+  <!-- ================= 게임 ================= -->
+  <section id="gameScreen" class="game" hidden>
+    <header class="navbar">
+      <button id="gameClose" class="nav-text" type="button">닫기</button>
+      <div class="nav-title" id="gameTitle"></div>
+      <div class="nav-spacer"></div>
+    </header>
+    <div id="gameStatus" class="game-status"></div>
+    <div id="gameArea" class="game-area"></div>
+    <div id="gameControls" class="game-controls"></div>
+  </section>
+
+  <!-- 아래에서 올라오는 창 -->
+  <div id="sheetWrap" class="sheet-wrap" hidden>
+    <div class="sheet-dim" id="sheetDim"></div>
+    <div class="sheet" id="sheet"></div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
 </div>
+<script src="core.js"></script>
+<script src="games.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
