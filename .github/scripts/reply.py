@@ -437,15 +437,23 @@ def chat_rules(cfg, stk):
     return s
 
 
-def call_rules(ch, first, incoming):
+def call_rules(ch, first, incoming, video=False):
     me = ch.get("myName") or "상대"
+    kind = "영상통화" if video else "전화"
     if incoming:
-        who = f"네가 {me}에게 전화를 걸었고 {me}가 받았다."
+        who = f"네가 {me}에게 {kind}를 걸었고 {me}가 받았다."
     else:
-        who = f"{me}가 너에게 전화를 걸었다."
-    s = (f"- 지금 {me}와 음성 전화 통화 중이다. {who}\n"
-         "- 실제로 말하는 것처럼 짧게, 한 번에 1~3문장. 문장마다 줄바꿈.\n"
-         "- 이모티콘, 지문, 괄호, 이름 표시 없이 입으로 하는 말만 쓴다.")
+        who = f"{me}가 너에게 {kind}를 걸었다."
+    if video:
+        s = (f"- 지금 {me}와 영상통화 중이다. 서로 얼굴과 몸짓이 보인다. {who}\n"
+             "- 실제로 말하는 것처럼 짧게, 한 번에 1~3문장. 문장마다 줄바꿈.\n"
+             "- 화면에 보이는 네 표정·몸짓·행동은 괄호 안에 짧게 섞어 쓴다. 예: (웃으면서 머리를 쓸어넘김)\n"
+             f"- {me}의 말 속 괄호는 화면으로 보이는 {me}의 표정·몸짓·행동이다. 말로 들은 게 아니라 눈으로 본 것으로 반응한다.\n"
+             "- 이모티콘, 이름 표시는 쓰지 않는다.")
+    else:
+        s = (f"- 지금 {me}와 음성 전화 통화 중이다. {who}\n"
+             "- 실제로 말하는 것처럼 짧게, 한 번에 1~3문장. 문장마다 줄바꿈.\n"
+             "- 이모티콘, 지문, 괄호, 이름 표시 없이 입으로 하는 말만 쓴다.")
     if first:
         s += "\n- 지금은 전화를 받은(건) 직후의 첫 마디다."
     return s
@@ -476,9 +484,10 @@ def call_record_text(m, ch):
         return f"({ch['name']}가 건 전화를 {me}가 못 받음 · 부재중)"
     if st == "declined":
         return f"({ch['name']}가 건 전화를 {me}가 거절함)"
+    kind = "영상통화" if m.get("video") else "전화"
     if st == "cancel":
-        return f"({me}가 전화를 걸었다가 끊음)"
-    return f"({caller}가 전화를 걸어서 통화 시작)"
+        return f"({me}가 {kind}를 걸었다가 끊음)"
+    return f"({caller}가 {kind}를 걸어서 통화 시작)"
 
 
 def to_turns(msgs, ch, stk):
@@ -504,6 +513,8 @@ def to_turns(msgs, ch, stk):
             continue
         role = "assistant" if m.get("role") == "char" else "user"
         add(role, msg_text(m, by_id))
+        if m.get("ignored"):
+            add("user", f"({ch['name']}가 읽고 답하지 않음)")
         cid = m.get("callId")
         if cid and last_line.get(cid) == i:
             rec = next((x for x in msgs if x.get("kind") == "call" and x.get("callId") == cid), None)
@@ -630,11 +641,37 @@ def run_chat(cfg, ch, stk):
             yt_updates[m["id"]] = got
 
     context, summary, new_memory = context_for(cfg, ch, room, stk)
-    system = build_system(cfg, ch, summary, stk, chat_rules(cfg, stk))
+    rules = chat_rules(cfg, stk)
+    # 읽씹: 최근 30개 안에 읽씹이 없을 때, 그중에서도 절반 확률로만 고를 수 있게 한다 (아주 가끔만)
+    recent = room["messages"][-30:]
+    can_ignore = not any(m.get("ignored") for m in recent) and len(talk) > 6 and random.random() < 0.5
+    if can_ignore:
+        rules += ("\n- 상대 메시지가 정말 답할 필요가 없거나 답하기 싫은 내용이면 '(읽씹)'만 쓸 수 있다. "
+                  "읽고 답하지 않는 것이다. 웬만하면 답장하고, 캐릭터라면 정말 읽씹할 만한 때만 쓴다.")
+    system = build_system(cfg, ch, summary, stk, rules)
     try:
         reply = call_ai(cfg, system, to_turns(context, ch, stk), 1024)
     except Fail as e:
         die(str(e))
+    if can_ignore and reply.strip().strip(".").strip() in ("(읽씹)", "읽씹", "[읽씹]"):
+        last_me = next(m for m in reversed(talk) if m.get("role") == "me")
+        ignored_at = now_ms()
+
+        def apply_ignore():
+            r = load_room(rid)
+            for m in r["messages"]:
+                if m.get("id") == last_me.get("id"):
+                    m["ignored"] = ignored_at
+                if m.get("id") in yt_updates:
+                    m["yt"] = yt_updates[m["id"]]
+            if new_memory:
+                r["memory"] = new_memory
+            write_enc(room_path(rid), r)
+
+        commit_with_retry(apply_ignore, f"chat: {rid} 읽씹")
+        print("읽씹")
+        return
+    reply = reply.replace("(읽씹)", "")
     items = parse_reply(reply, ch, cfg, stk)
     if not items:
         die("AI가 빈 답장을 줬어요")
@@ -677,7 +714,7 @@ def run_call(cfg, ch, stk):
         return
     first = not any(m.get("role") == "char" for m in lines)
     context, summary, new_memory = context_for(cfg, ch, room, stk)
-    system = build_system(cfg, ch, summary, stk, call_rules(ch, first, live.get("dir") == "in"))
+    system = build_system(cfg, ch, summary, stk, call_rules(ch, first, live.get("dir") == "in", bool(live.get("video"))))
     turns = to_turns(context, ch, stk)
     if first:
         if turns and turns[-1]["role"] == "user":
