@@ -1,0 +1,39 @@
+name: reply
+run-name: reply ${{ inputs.request_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: "앱이 넣는 요청 번호"
+        required: false
+        default: "manual"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: reply
+  cancel-in-progress: false
+
+jobs:
+  reply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: pip install --quiet cryptography
+
+      - name: Reply
+        env:
+          AI_API_KEY: ${{ secrets.AI_API_KEY }}
+          VAULT_KEY: ${{ secrets.VAULT_KEY }}
+        run: python .github/scripts/reply.py
