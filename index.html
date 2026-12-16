@@ -14,7 +14,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="icon" type="image/png" href="icon-192.png">
-  <link rel="stylesheet" href="style.css?v=17">
+  <link rel="stylesheet" href="style.css?v=18">
 </head>
 <body>
 <div id="app">
@@ -202,7 +202,7 @@
         <label class="cell"><span>2학기 개강</span><input id="cS2From" type="text" inputmode="decimal" placeholder="9.1"></label>
         <label class="cell"><span>2학기 종강</span><input id="cS2To" type="text" inputmode="decimal" placeholder="12.19"></label>
       </div>
-      <p class="foot">월.일로 넣어요. 네 칸을 다 채우면 지금이 학기 중인지 방학인지 알고 말해요. 비우면 안 써요.</p>
+      <p class="foot">월.일로 넣어요. 네 칸을 다 채우면 지금이 학기 중인지 방학인지 알고 말해요. 그날이 주말이나 공휴일이면 개강은 다음 평일로, 종강은 그 전 평일로 알아서 옮겨요. 비우면 안 써요.</p>
       <p id="charMsg" class="foot" hidden></p>
       <div class="group"><button id="charDelete" class="cell link danger" type="button">친구 삭제</button></div>
     </div>
@@ -286,8 +286,8 @@
 
   <div id="toast" class="toast" hidden></div>
 </div>
-<script src="core.js?v=17"></script>
-<script src="games.js?v=17"></script>
-<script src="app.js?v=17"></script>
+<script src="core.js?v=18"></script>
+<script src="games.js?v=18"></script>
+<script src="app.js?v=18"></script>
 </body>
 </html>

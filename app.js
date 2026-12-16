@@ -1920,12 +1920,17 @@ function setupViewport() {
   const apply = () => {
     document.documentElement.style.setProperty('--app-h', (vv ? vv.height : window.innerHeight) + 'px');
     document.documentElement.style.setProperty('--app-top', (vv ? vv.offsetTop : 0) + 'px');
-    document.documentElement.classList.toggle('kb', !!vv && window.innerHeight - vv.height > 120);
+    // 새 iOS에선 키보드가 떠도 창 높이가 같이 줄어서 높이 차이로는 못 알아챌 때가 있음 → 글 입력칸에 포커스 있으면 키보드 뜬 걸로
+    const ae = document.activeElement;
+    const typing = !!ae && (ae.tagName === 'TEXTAREA' || (ae.tagName === 'INPUT' && !/^(checkbox|radio|button|file|range|color)$/.test(ae.type)));
+    document.documentElement.classList.toggle('kb', typing || (!!vv && window.innerHeight - vv.height > 120));
     const box = $('#messages');
     if (box && document.activeElement === $('#input')) box.scrollTop = box.scrollHeight;
   };
   if (vv) { vv.addEventListener('resize', apply); vv.addEventListener('scroll', apply); }
   window.addEventListener('resize', apply);
+  document.addEventListener('focusin', apply);
+  document.addEventListener('focusout', () => setTimeout(apply, 50));
   apply();
 }
 

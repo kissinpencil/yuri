@@ -795,3 +795,7 @@ html[data-theme="dark"] {
 .msg.me.pop { transform-origin: 100% 100%; }
 .msg.pop .receipt { animation: none; }
 @media (prefers-reduced-motion: reduce) { .msg.pop { animation: none; } }
+
+/* 키보드 떠 있을 땐 아래 안전 여백 빼고 바짝 */
+.kb .composer { padding-bottom: 6px !important; }
+.kb .sticker-panel { padding-bottom: 8px !important; }
