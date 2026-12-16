@@ -391,7 +391,31 @@ function previewOf(m) {
   return m.text || '';
 }
 function visibleMsgs(id) {
-  return roomOf(id).messages.concat(rt(id).outbox).filter((m) => !m.callId || m.kind === 'call');
+  const hold = rt(id).hold;
+  return roomOf(id).messages.concat(rt(id).outbox)
+    .filter((m) => (!m.callId || m.kind === 'call') && !(hold && hold.has(m.id)));
+}
+// 새로 온 답장을 한 번에 다 보여주지 않고, 하나씩 입력 중 → 말풍선
+const pause = (ms) => new Promise((res) => setTimeout(res, ms));
+function typingDelay(m) {
+  if (m.kind === 'sticker') return 900;
+  const n = (m.text || '').length;
+  return Math.min(3200, 700 + n * 70) + Math.random() * 400;
+}
+async function dripNew(id, before) {
+  const r = rt(id);
+  const fresh = roomOf(id).messages.filter((m) => m.role === 'char' && !m.callId && !before.has(m.id));
+  if (fresh.length < 2) return;
+  r.hold = new Set(fresh.slice(1).map((m) => m.id));
+  rerender(id, true);
+  for (const m of fresh.slice(1)) {
+    r.waiting = true; rerender(id, true);
+    await pause(typingDelay(m));
+    r.hold.delete(m.id);
+    r.waiting = false; rerender(id, true);
+    await pause(250);
+  }
+  r.hold = null;
 }
 function unreadOf(id) {
   const last = Number(store.get('read:' + id) || 0);
@@ -552,8 +576,9 @@ function openRoom(id) {
   closeSearch();
   $('#chatTitle').textContent = c.name;
   setAvatar($('#chatAvatar'), c);
+  rt(id).seen = null;
   render(true);
-  loadRoom(id).then(() => { if (CUR === id) { render(); checkUnanswered(id); checkRinging(id); } }).catch(() => {});
+  loadRoom(id).then(() => { if (CUR === id) { rt(id).seen = null; render(); checkUnanswered(id); checkRinging(id); } }).catch(() => {});
 }
 
 function linkify(parent, text, q) {
@@ -624,6 +649,9 @@ function render(forceBottom) {
     else receipt = '전달됨';
   }
 
+  // 처음 그릴 때 말고, 새로 생긴 말풍선만 아이메시지처럼 톡 올라오게
+  const seen = r.seen, seenNow = new Set();
+  let popped = false;
   list.forEach((m, i) => {
     const prev = list[i - 1], next = list[i + 1];
     const stamp = !prev || m.ts - prev.ts > HOUR || dayKey(prev.ts) !== dayKey(m.ts);
@@ -716,6 +744,8 @@ function render(forceBottom) {
       onLongPress(main, () => openMsgMenu(id, m.id));
       onSwipeReply(row, () => startReply(id, m.id));
     }
+    seenNow.add(m.id);
+    if (seen && !seen.has(m.id)) { row.classList.add('pop'); popped = true; }
     if (i === lastMe && receipt) {
       const rc = document.createElement('div');
       rc.className = 'receipt';
@@ -728,6 +758,7 @@ function render(forceBottom) {
   if (r.waiting) {
     const row = document.createElement('div');
     row.className = 'msg char tail gap';
+    if (seen && !r.typingOn) { row.classList.add('pop'); popped = true; }
     row.innerHTML = '<div class="bubble typing"><i></i><i></i><i></i></div>';
     frag.appendChild(row);
   }
@@ -741,11 +772,17 @@ function render(forceBottom) {
     frag.appendChild(d);
   }
 
+  r.seen = seenNow;
+  r.typingOn = !!r.waiting;
+  const prevTop = box.scrollTop;
   box.innerHTML = '';
   box.appendChild(frag);
   if (SRCH.idx >= 0) {
     const el = document.getElementById('m-' + SRCH.hits[SRCH.idx]);
     if (el) el.scrollIntoView({ block: 'center' });
+  } else if (popped && (forceBottom || nearBottom)) {
+    box.scrollTop = prevTop;
+    box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
   } else if (forceBottom || nearBottom) box.scrollTop = box.scrollHeight;
 
   const last = list[list.length - 1];
@@ -999,6 +1036,8 @@ async function askReply(id) {
   const r = rt(id);
   r.waiting = true; r.failed = null;
   rerender(id, true);
+  const before = new Set(roomOf(id).messages.map((m) => m.id));
+  let got = false;
   try {
     const run = await runJob('chat', id);
     await loadRoom(id);
@@ -1007,11 +1046,13 @@ async function askReply(id) {
         ? `답장 작업이 실패했어요 (${run.conclusion}). 저장소 Actions 탭에서 확인하세요.`
         : '답장이 오지 않았어요');
     }
+    got = true;
   } catch (e) {
     r.failed = { stage: 'reply', msg: e.message };
   } finally {
     r.waiting = false;
   }
+  if (got) await dripNew(id, before);
 }
 
 async function retry(id) {
@@ -1047,9 +1088,11 @@ async function checkUnanswered(id) {
     const run = runs.find((x) => x.display_title && x.display_title.startsWith('chat ') && x.status !== 'completed');
     if (run) {
       r.waiting = true; rerender(id, true);
+      const before = new Set(roomOf(id).messages.map((m) => m.id));
       await waitForRun(null, run.id);
       await loadRoom(id);
       r.waiting = false;
+      await dripNew(id, before);
     }
     if (!lastIsChar(id)) r.failed = { stage: 'idle', msg: '아직 답장이 없어요' };
   } catch (e) {

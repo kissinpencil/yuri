@@ -784,3 +784,14 @@ html[data-theme="dark"] {
 .pin-tile span { font-size: 12.5px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pin-dot { position: absolute; top: 2px; left: calc(50% - 40px); width: 13px; height: 13px; border-radius: 50%; background: var(--blue); border: 2px solid var(--bg); }
 .msg:has(.reacts) .quote { margin-bottom: 13px; }
+
+/* 새 말풍선이 아이메시지처럼 톡 올라오기 */
+@keyframes msgPop {
+  0%   { opacity: 0; transform: translateY(16px) scale(.86); }
+  55%  { opacity: 1; transform: translateY(-2px) scale(1.012); }
+  100% { opacity: 1; transform: none; }
+}
+.msg.pop { animation: msgPop .42s cubic-bezier(.22,.9,.32,1.1) both; transform-origin: 0% 100%; }
+.msg.me.pop { transform-origin: 100% 100%; }
+.msg.pop .receipt { animation: none; }
+@media (prefers-reduced-motion: reduce) { .msg.pop { animation: none; } }
