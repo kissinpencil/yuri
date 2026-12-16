@@ -519,3 +519,26 @@ html, body { font-size: 17px; }
 .room-top small { font-size: 15px; }
 .room-prev { font-size: 15px; line-height: 20px; margin-top: 2px; }
 .room-main { padding-bottom: 11px; }
+
+/* 말풍선 글씨 (실제 메시지 앱이랑 맞춤) */
+.bubble { font-size: 15px; line-height: 20px; padding: 8px 14px; }
+.bubble, .sticker-msg { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+
+/* 꾹 눌렀을 때 나오는 메뉴 */
+.action-group + .action-group { margin-top: 10px; }
+.center-cell { justify-content: center; font-size: 17px; }
+.center-cell.bold { font-weight: 600; }
+
+/* 영상통화 */
+.call.video .call-bg { inset: 0; filter: none; transform: none; background-size: cover; background-position: center; }
+.call.video .call-bg::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(to bottom, rgba(0,0,0,.45) 0%, rgba(0,0,0,0) 22%, rgba(0,0,0,0) 42%, rgba(0,0,0,.72) 78%, rgba(0,0,0,.85) 100%);
+}
+.call.video .call-av { display: none; }
+.call.video .call-head { align-items: center; }
+.call.video .call-name, .call.video .call-time { text-shadow: 0 1px 4px rgba(0,0,0,.5); }
+.call.video .call-lines { justify-content: flex-end; }
+.call.video .cl p { text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+.cl p.act, .tline p.act { font-style: italic; opacity: .72; font-size: 13px; }
+.tline p.act { color: var(--sub); opacity: 1; }

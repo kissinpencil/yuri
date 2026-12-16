@@ -275,6 +275,7 @@ function openProfile(id) {
     row.appendChild(b);
   };
   mk('전화', () => startCall(id), '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M5 4h3.5l1.5 4.5-2.2 1.4a11 11 0 0 0 6.3 6.3l1.4-2.2L20 15.5V19a1.5 1.5 0 0 1-1.6 1.5C10.6 20 4 13.4 3.5 5.6A1.5 1.5 0 0 1 5 4z"/></svg>');
+  mk('영상통화', () => startCall(id, true), '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="2.5" y="6" width="13" height="12" rx="2.5"/><path d="M15.5 10.5 21 7.5v9l-5.5-3z"/></svg>');
   mk('편집', () => openCharEdit(id), '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>');
   s.appendChild(row);
 }
@@ -391,7 +392,7 @@ function callLabel(m) {
   if (m.status === 'missed') return '부재중 전화';
   if (m.status === 'declined') return '통화 거절';
   if (m.status === 'cancel') return '통화 취소';
-  return '음성통화 ' + mmss(m.dur || 0);
+  return (m.video ? '영상통화 ' : '음성통화 ') + mmss(m.dur || 0);
 }
 function sideOf(m) {
   if (!m) return null;
@@ -399,6 +400,7 @@ function sideOf(m) {
   if (m.kind === 'call') return m.dir === 'out' ? 'me' : 'char';
   return m.role === 'me' ? 'me' : 'char';
 }
+const VIDEO_SVG = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="2.5" y="6" width="13" height="12" rx="2.5"/><path d="M15.5 10.5 21 7.5v9l-5.5-3z"/></svg>';
 const PHONE_SVG = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M5 4h3.5l1.5 4.5-2.2 1.4a11 11 0 0 0 6.3 6.3l1.4-2.2L20 15.5V19a1.5 1.5 0 0 1-1.6 1.5C10.6 20 4 13.4 3.5 5.6A1.5 1.5 0 0 1 5 4z"/></svg>';
 
 function render(forceBottom) {
@@ -418,6 +420,7 @@ function render(forceBottom) {
     const m = list[lastMe];
     const after = list.slice(lastMe + 1).find((x) => x.role === 'char');
     if (m.pending) receipt = '전송 중…';
+    else if (m.ignored) receipt = `<b>읽음</b> ${fmt('time').format(m.ignored)}`;
     else if (after) receipt = `<b>읽음</b> ${fmt('time').format(after.ts)}`;
     else if (r.waiting) receipt = `<b>읽음</b> ${fmt('time').format(Date.now())}`;
     else receipt = '전달됨';
@@ -462,7 +465,7 @@ function render(forceBottom) {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'bubble call-bubble' + (m.status === 'missed' ? ' missed' : '');
-      b.innerHTML = PHONE_SVG + '<span></span>';
+      b.innerHTML = (m.video ? VIDEO_SVG : PHONE_SVG) + '<span></span>';
       b.querySelector('span').textContent = callLabel(m);
       b.onclick = () => (m.status === 'live' && CALL && CALL.callId === m.callId) ? showCallScreen() : openTranscript(id, m.callId);
       row.appendChild(b);
@@ -487,6 +490,7 @@ function render(forceBottom) {
       linkify(b, m.text || '', SRCH.q);
       row.appendChild(b);
     }
+    if (m.role === 'char' && (!m.kind || m.kind === 'sticker')) onLongPress(row.firstChild, () => openMsgMenu(id, m.id));
     if (i === lastMe && receipt) {
       const rc = document.createElement('div');
       rc.className = 'receipt';
@@ -523,6 +527,88 @@ function render(forceBottom) {
   if (last && document.visibilityState === 'visible') store.set('read:' + id, String(last.ts));
   $('#chatCallBtn').classList.toggle('live', !!(CALL && CALL.roomId === id));
   updateTabBadge();
+}
+
+/* ---------- 꾹 누르면: 수정 · 삭제 ---------- */
+function onLongPress(el, fn) {
+  let t = null, sx = 0, sy = 0;
+  const cancel = () => { clearTimeout(t); t = null; };
+  el.addEventListener('touchstart', (e) => {
+    const p = e.touches[0]; sx = p.clientX; sy = p.clientY;
+    t = setTimeout(() => { t = null; if (navigator.vibrate) navigator.vibrate(10); fn(); }, 450);
+  }, { passive: true });
+  el.addEventListener('touchmove', (e) => { const p = e.touches[0]; if (Math.abs(p.clientX - sx) + Math.abs(p.clientY - sy) > 10) cancel(); }, { passive: true });
+  el.addEventListener('touchend', cancel);
+  el.addEventListener('touchcancel', cancel);
+  el.addEventListener('contextmenu', (e) => { e.preventDefault(); cancel(); fn(); });
+}
+function openMsgMenu(id, mid) {
+  const m = roomOf(id).messages.find((x) => x.id === mid);
+  if (!m) return;
+  const s = openSheet();
+  const g = document.createElement('div');
+  g.className = 'group action-group';
+  const add = (label, fn, cls) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'cell link center-cell' + (cls ? ' ' + cls : '');
+    b.textContent = label;
+    b.onclick = fn;
+    g.appendChild(b);
+  };
+  if (!m.kind) add('수정', () => editMsg(id, mid));
+  add('삭제', () => deleteMsg(id, mid), 'danger');
+  s.appendChild(g);
+  const c = document.createElement('div');
+  c.className = 'group action-group';
+  const cb = document.createElement('button');
+  cb.type = 'button';
+  cb.className = 'cell link center-cell bold';
+  cb.textContent = '취소';
+  cb.onclick = closeSheet;
+  c.appendChild(cb);
+  s.appendChild(c);
+}
+function editMsg(id, mid) {
+  const m = roomOf(id).messages.find((x) => x.id === mid);
+  if (!m) return;
+  const s = openSheet();
+  s.innerHTML = '<div class="sheet-title">문자 수정</div>';
+  const g = document.createElement('div');
+  g.className = 'group';
+  const ta = document.createElement('textarea');
+  ta.className = 'cell-area';
+  ta.rows = 4;
+  ta.value = m.text || '';
+  g.appendChild(ta);
+  s.appendChild(g);
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'big-btn';
+  b.textContent = '저장';
+  b.onclick = async () => {
+    const text = ta.value.trim();
+    if (!text) return;
+    m.text = text;
+    closeSheet();
+    render();
+    try {
+      await saveRoom(id, (o) => { const x = o.messages.find((y) => y.id === mid); if (!x) return false; x.text = text; x.edited = true; }, 'chat: 문자 수정');
+      render();
+    } catch (e) { toast('저장하지 못했어요 · ' + e.message); }
+  };
+  s.appendChild(b);
+  setTimeout(() => ta.focus(), 50);
+}
+async function deleteMsg(id, mid) {
+  closeSheet();
+  const room = roomOf(id);
+  room.messages = room.messages.filter((x) => x.id !== mid);
+  render();
+  try {
+    await saveRoom(id, (o) => { const n = o.messages.length; o.messages = o.messages.filter((y) => y.id !== mid); if (o.messages.length === n) return false; }, 'chat: 문자 삭제');
+    render();
+  } catch (e) { toast('지우지 못했어요 · ' + e.message); }
 }
 
 /* ---------- 보내기 ---------- */
@@ -570,7 +656,8 @@ async function flush(id) {
 
 function lastIsChar(id) {
   const ms = roomOf(id).messages.filter((m) => !m.callId);
-  return ms.length > 0 && ms[ms.length - 1].role === 'char';
+  const last = ms[ms.length - 1];
+  return !!last && (last.role === 'char' || !!last.ignored);
 }
 
 async function askReply(id) {
@@ -615,7 +702,7 @@ async function checkUnanswered(id) {
   if (r.busy || r.outbox.length) return;
   const ms = roomOf(id).messages.filter((m) => !m.callId);
   const last = ms[ms.length - 1];
-  if (!last || last.role === 'char') {
+  if (!last || last.role === 'char' || last.ignored) {
     if (r.failed && r.failed.stage === 'idle') { r.failed = null; rerender(id); }
     return;
   }
@@ -971,22 +1058,52 @@ function openTranscript(id, callId) {
   if (!lines.length) { s.insertAdjacentHTML('beforeend', '<p class="hint center">주고받은 말이 없어요</p>'); return; }
   const box = document.createElement('div');
   box.className = 'transcript';
+  const rec = roomOf(id).messages.find((m) => m.kind === 'call' && m.callId === callId);
   for (const l of lines) {
-    const d = document.createElement('div');
-    d.className = 'tline ' + l.role;
-    d.innerHTML = '<small></small><p></p>';
-    d.querySelector('small').textContent = l.role === 'me' ? (c.myName || '나') : c.name;
-    d.querySelector('p').textContent = l.text;
-    box.appendChild(d);
+    const d = lineEl(l, c, 'tline', rec && rec.video);
+    if (d) box.appendChild(d);
   }
   s.appendChild(box);
 }
 
-async function startCall(id) {
+// 통화 한 줄. 영상통화에서는 내 (괄호)는 숨기고, 캐릭터 (괄호)는 행동 묘사로 따로 보여준다
+function lineEl(l, c, cls, video) {
+  const d = document.createElement('div');
+  d.className = cls + ' ' + l.role;
+  const who = document.createElement('small');
+  who.textContent = l.role === 'me' ? (c.myName || '나') : c.name;
+  d.appendChild(who);
+  if (!video) {
+    const p = document.createElement('p');
+    p.textContent = l.text;
+    d.appendChild(p);
+    return d;
+  }
+  if (l.role === 'me') {
+    const t = (l.text || '').replace(/\([^)]*\)|（[^）]*）/g, '').replace(/\s{2,}/g, ' ').trim();
+    if (!t) return null;
+    const p = document.createElement('p');
+    p.textContent = t;
+    d.appendChild(p);
+    return d;
+  }
+  for (const part of (l.text || '').split(/(\([^)]*\)|（[^）]*）)/)) {
+    const t = part.trim();
+    if (!t) continue;
+    const p = document.createElement('p');
+    if (/^[(（]/.test(t)) { p.className = 'act'; p.textContent = t.slice(1, -1).trim(); }
+    else p.textContent = t;
+    d.appendChild(p);
+  }
+  return d;
+}
+
+async function startCall(id, video) {
   if (CALL) { showCallScreen(); return; }
   const callId = 'k' + uid();
   const rec = { id: uid(), role: 'sys', kind: 'call', callId, dir: 'out', status: 'live', ts: Date.now() };
-  CALL = { roomId: id, callId, recId: rec.id, connectedAt: 0, outbox: [], busy: false, waiting: true, timer: null, tick: null };
+  if (video) rec.video = true;
+  CALL = { roomId: id, callId, recId: rec.id, video: !!video, connectedAt: 0, outbox: [], busy: false, waiting: true, timer: null, tick: null };
   roomOf(id).messages.push(rec);
   showCallScreen();
   try {
@@ -1003,6 +1120,7 @@ function showCallScreen() {
   $('#callAvatar').replaceWith(Object.assign(avatarEl(c, 'call-av'), { id: 'callAvatar' }));
   $('#callBg').style.backgroundImage = c.avatar ? `url("${c.avatar}")` : '';
   $('#callName').textContent = c.name;
+  $('#callScreen').classList.toggle('video', !!CALL.video);
   $('#callScreen').hidden = false;
   $('#callMic').hidden = !SpeechRec;
   clearInterval(CALL.tick);
@@ -1021,12 +1139,8 @@ function renderCall() {
   box.innerHTML = '';
   const lines = callLines(CALL.roomId, CALL.callId).concat(CALL.outbox);
   for (const l of lines) {
-    const d = document.createElement('div');
-    d.className = 'cl ' + l.role;
-    d.innerHTML = '<small></small><p></p>';
-    d.querySelector('small').textContent = l.role === 'me' ? (c.myName || '나') : c.name;
-    d.querySelector('p').textContent = l.text;
-    box.appendChild(d);
+    const d = lineEl(l, c, 'cl', CALL.video);
+    if (d) box.appendChild(d);
   }
   if (CALL.waiting) {
     const d = document.createElement('div');
@@ -1153,7 +1267,7 @@ async function answerIncoming(accept) {
   apply(roomOf(id));
   if (accept) {
     openRoom(id);
-    CALL = { roomId: id, callId: ring.callId, recId: rec.id, connectedAt: 0, outbox: [], busy: false, waiting: false, timer: null, tick: null };
+    CALL = { roomId: id, callId: ring.callId, recId: rec.id, video: false, connectedAt: 0, outbox: [], busy: false, waiting: false, timer: null, tick: null };
     showCallScreen();
   } else if (CUR === id) render(true);
   try { await saveRoom(id, apply, accept ? 'call: 받기' : 'call: 거절'); } catch { toast('저장하지 못했어요'); }
@@ -1415,6 +1529,7 @@ function bindUI() {
   $('#chatBack').onclick = showHome;
   $('#chatSearchBtn').onclick = () => ($('#searchBar').hidden ? openSearch() : closeSearch());
   $('#chatCallBtn').onclick = () => { if (CUR) startCall(CUR); };
+  $('#chatVideoBtn').onclick = () => { if (CUR) startCall(CUR, true); };
   $('#searchInput').addEventListener('input', runSearch);
   $('#searchInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); moveSearch(-1); } });
   $('#searchUp').onclick = () => moveSearch(-1);
