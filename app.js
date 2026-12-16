@@ -14,6 +14,8 @@ const STICKERS_PATH = 'data/stickers.json';
 const roomPath = (id) => `data/rooms/${id}.json`;
 const stickerPath = (id) => `data/stickers/${id}.json`;
 const RING_MINUTES = 10;
+const GAMES = [['omok', '오목'], ['pool', '8볼'], ['uno', '우노']];
+const gameName = (t) => (GAMES.find((g) => g[0] === t) || [0, '게임'])[1];
 
 function defaultChar(over) {
   return Object.assign({
@@ -24,7 +26,7 @@ function defaultChar(over) {
 function defaultConfig() {
   return {
     v: 2, timezone: 'Asia/Seoul', maxBubbles: 4, provider: 'claude', model: DEFAULT_MODELS.claude,
-    geminiModel: 'gemini-2.5-flash', batchSeconds: 3, activeFrom: 9, activeTo: 24,
+    geminiModel: 'gemini-4-hydrogen', batchSeconds: 3, activeFrom: 9, activeTo: 24, recentCount: 20, weatherCity: '서울', pins: [],
     memory: { recentCount: 40, chunk: 30 },
     chars: [defaultChar({ id: 'yuri', name: '표유리', myName: '강소이' })],
     push: { pub: '', priv: '', subs: [] }
@@ -117,6 +119,7 @@ async function connect(repo, token, keyB64) {
 }
 
 async function boot() {
+  applyTheme();
   setupViewport();
   bindUI();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
@@ -276,8 +279,94 @@ function openProfile(id) {
   };
   mk('전화', () => startCall(id), '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M5 4h3.5l1.5 4.5-2.2 1.4a11 11 0 0 0 6.3 6.3l1.4-2.2L20 15.5V19a1.5 1.5 0 0 1-1.6 1.5C10.6 20 4 13.4 3.5 5.6A1.5 1.5 0 0 1 5 4z"/></svg>');
   mk('영상통화', () => startCall(id, true), '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="2.5" y="6" width="13" height="12" rx="2.5"/><path d="M15.5 10.5 21 7.5v9l-5.5-3z"/></svg>');
+  mk('내보내기', () => exportRoom(id), '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3.5M7.5 8 12 3.5 16.5 8"/><path d="M5 13v6.5h14V13"/></svg>');
+  mk('기억', () => openMemory(id), '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M6 3.5h9l3 3v14H6z"/><path d="M9 10h6M9 13.5h6M9 17h4"/></svg>');
   mk('편집', () => openCharEdit(id), '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>');
   s.appendChild(row);
+}
+
+/* ---------- 기억 보기 · 고치기 ---------- */
+function openMemory(id) {
+  const c = charOf(id);
+  const raw = roomOf(id).memory || {};
+  const mem = { long: raw.long || raw.summary || '', days: Object.assign({}, raw.days || {}), today: raw.today || {} };
+  const s = openSheet();
+  s.innerHTML = '<div class="sheet-title with-close"><span></span><button type="button" class="sheet-close">닫기</button></div>';
+  s.querySelector('span').textContent = `${c.name}의 기억`;
+  s.querySelector('.sheet-close').onclick = closeSheet;
+  const label = (t) => { const d = document.createElement('div'); d.className = 'group-label'; d.textContent = t; s.appendChild(d); };
+  label('장기 기억');
+  const g1 = document.createElement('div');
+  g1.className = 'group';
+  const longTa = document.createElement('textarea');
+  longTa.className = 'cell-area';
+  longTa.rows = 7;
+  longTa.placeholder = '아직 없어요. 날짜가 지나면 하루 요약에서 중요한 것만 모아요.';
+  longTa.value = mem.long;
+  g1.appendChild(longTa);
+  s.appendChild(g1);
+
+  if (mem.today && mem.today.text) {
+    label(`오늘(${mem.today.date}) 앞부분`);
+    const g = document.createElement('div');
+    g.className = 'group';
+    const p = document.createElement('p');
+    p.className = 'mem-today';
+    p.textContent = mem.today.text;
+    g.appendChild(p);
+    s.appendChild(g);
+  }
+
+  label('날짜별 요약');
+  const dates = Object.keys(mem.days).filter((d) => (mem.days[d] || '').trim()).sort().reverse();
+  const edits = {};
+  const removed = new Set();
+  if (!dates.length) {
+    const p = document.createElement('p');
+    p.className = 'foot';
+    p.textContent = '하루가 지나면 그날 대화를 [yy.mm.dd] 형식으로 요약해서 여기에 모아요.';
+    s.appendChild(p);
+  }
+  const g2 = document.createElement('div');
+  g2.className = 'group';
+  for (const d of dates) {
+    const row = document.createElement('div');
+    row.className = 'mem-day';
+    row.innerHTML = '<div class="mem-day-top"><b></b><button type="button">삭제</button></div>';
+    row.querySelector('b').textContent = `[${d}]`;
+    const ta = document.createElement('textarea');
+    ta.className = 'cell-area';
+    ta.rows = 3;
+    ta.value = mem.days[d];
+    ta.oninput = () => { edits[d] = ta.value; };
+    row.appendChild(ta);
+    row.querySelector('button').onclick = () => { removed.add(d); row.remove(); };
+    g2.appendChild(row);
+  }
+  if (dates.length) s.appendChild(g2);
+
+  const save = document.createElement('button');
+  save.type = 'button';
+  save.className = 'big-btn';
+  save.textContent = '저장';
+  save.onclick = async () => {
+    save.disabled = true;
+    try {
+      await saveRoom(id, (o) => {
+        const m = o.memory || {};
+        const days = Object.assign({}, m.days || {});
+        for (const d in edits) if (d in days) days[d] = edits[d].trim();
+        for (const d of removed) days[d] = '';   // 비워두면 다시 요약하지 않음
+        o.memory = { long: longTa.value.trim(), days, today: m.today || {} };
+      }, 'memory: 기억 고치기');
+      closeSheet();
+      toast('기억을 저장했어요');
+    } catch (e) {
+      toast('저장하지 못했어요 · ' + e.message);
+      save.disabled = false;
+    }
+  };
+  s.appendChild(save);
 }
 
 /* ---------- 아래에서 올라오는 창 ---------- */
@@ -297,7 +386,7 @@ function previewOf(m) {
   if (!m) return '';
   if (m.kind === 'sticker') return '이모티콘';
   if (m.kind === 'call') return callLabel(m);
-  if (m.kind === 'game') return m.game === 'pool' ? '8볼' : '오목';
+  if (m.kind === 'game') return gameName(m.game);
   if (m.kind === 'gameEnd') return m.text;
   return m.text || '';
 }
@@ -312,11 +401,33 @@ function renderRooms() {
   const box = $('#roomList');
   box.innerHTML = '';
   const q = ($('#roomSearch').value || '').trim().toLowerCase();
-  const list = CFG.chars.map((c) => {
+  const pins = CFG.pins || [];
+  const all = CFG.chars.map((c) => {
     const ms = visibleMsgs(c.id);
     return { c, last: ms[ms.length - 1] };
   }).sort((a, b) => ((b.last && b.last.ts) || 0) - ((a.last && a.last.ts) || 0))
     .filter(({ c, last }) => !q || c.name.toLowerCase().includes(q) || previewOf(last).toLowerCase().includes(q));
+  const pinned = q ? [] : pins.map((pid) => all.find((x) => x.c.id === pid)).filter(Boolean);
+  const list = all.filter((x) => q || !pins.includes(x.c.id));
+
+  if (pinned.length) {
+    const grid = document.createElement('div');
+    grid.className = 'pin-grid';
+    for (const { c } of pinned) {
+      const t = document.createElement('button');
+      t.type = 'button';
+      t.className = 'pin-tile';
+      t.appendChild(avatarEl(c, 'pin-av'));
+      const n = document.createElement('span');
+      n.textContent = c.name;
+      t.appendChild(n);
+      if (unreadOf(c.id)) { const d = document.createElement('i'); d.className = 'pin-dot'; t.appendChild(d); }
+      t.onclick = () => { if (!justLongPressed(t)) openRoom(c.id); };
+      onLongPress(t, () => openRoomMenu(c.id));
+      grid.appendChild(t);
+    }
+    box.appendChild(grid);
+  }
   for (const { c, last } of list) {
     const row = document.createElement('button');
     row.type = 'button';
@@ -332,10 +443,96 @@ function renderRooms() {
     main.querySelector('small').innerHTML = (last ? listTime(last.ts) : '') + ' ' + CHEV;
     main.querySelector('.room-prev').textContent = previewOf(last);
     row.appendChild(main);
-    row.onclick = () => openRoom(c.id);
+    row.onclick = () => { if (!justLongPressed(row)) openRoom(c.id); };
+    onLongPress(row, () => openRoomMenu(c.id));
     box.appendChild(row);
   }
-  if (!list.length) box.innerHTML = `<div class="empty-note">${q ? '검색 결과가 없어요' : '오른쪽 위 연필을 눌러 대화를 시작해요'}</div>`;
+  if (!all.length) box.innerHTML = `<div class="empty-note">${q ? '검색 결과가 없어요' : '오른쪽 아래 연필을 눌러 대화를 시작해요'}</div>`;
+}
+function openRoomMenu(id) {
+  const c = charOf(id);
+  const pinned = (CFG.pins || []).includes(id);
+  const s = openSheet();
+  s.innerHTML = '<div class="sheet-title"></div>';
+  s.firstChild.textContent = c.name;
+  const g = document.createElement('div');
+  g.className = 'group action-group';
+  const add = (label, fn) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'cell link center-cell';
+    b.textContent = label;
+    b.onclick = () => { closeSheet(); fn(); };
+    g.appendChild(b);
+  };
+  add(pinned ? '고정 해제' : '맨 위에 고정', () => togglePin(id));
+  add('대화 내보내기 (텍스트 파일)', () => exportRoom(id));
+  s.appendChild(g);
+  const c2 = document.createElement('div');
+  c2.className = 'group action-group';
+  c2.innerHTML = '<button type="button" class="cell link center-cell bold">취소</button>';
+  c2.firstChild.onclick = closeSheet;
+  s.appendChild(c2);
+}
+async function togglePin(id) {
+  const was = (CFG.pins || []).includes(id);
+  CFG.pins = was ? CFG.pins.filter((x) => x !== id) : (CFG.pins || []).concat(id);
+  renderRooms();
+  try {
+    await saveConfig((o) => {
+      const p = (o.pins || []).filter((x) => x !== id);
+      if (!was) p.push(id);
+      o.pins = p;
+    }, was ? 'config: 고정 해제' : 'config: 고정');
+    renderRooms();
+  } catch (e) { toast('저장하지 못했어요 · ' + e.message); }
+}
+
+/* ---------- 대화 내보내기 (.txt) ---------- */
+function exportText(id) {
+  const c = charOf(id);
+  const me = c.myName || '나';
+  const room = roomOf(id);
+  const ymd = (ts) => { const p = keyParts(ts); return `${p.year.slice(2)}.${p.month}.${p.day}`; };
+  const calls = {};
+  for (const m of room.messages) if (m.kind === 'call') calls[m.callId] = m;
+  const out = [`${c.name} · ${me} 대화`, `내보낸 때: ${ymd(Date.now())} ${fmt('time').format(Date.now())}`, ''];
+  let day = '';
+  for (const m of room.messages) {
+    const d = ymd(m.ts);
+    if (d !== day) { day = d; out.push('', `[${d}]`); }
+    const t = fmt('time').format(m.ts);
+    const who = m.role === 'me' ? me : m.role === 'char' ? c.name : '';
+    let text;
+    if (m.kind === 'call') text = `📞 ${m.dir === 'out' ? me : c.name} → ${callLabel(m)}`;
+    else if (m.kind === 'gameEnd') text = `🎮 ${m.text}`;
+    else if (m.kind === 'game') text = `🎮 ${gameName(m.game)} 게임 신청`;
+    else text = m.text || '';
+    const q = m.replyTo && room.messages.find((x) => x.id === m.replyTo);
+    if (q) text = `(↪ "${previewOf(q).slice(0, 30)}"에 답장) ` + text;
+    if (m.react && m.react.me) text += `  [${me} 반응 ${m.react.me}]`;
+    if (m.react && m.react.char) text += `  [${c.name} 반응 ${m.react.char}]`;
+    if (m.ignored) text += '  (읽씹)';
+    const tag = m.callId && m.kind !== 'call' ? '   (통화) ' : '';
+    out.push(who ? `${t} ${tag}${who}: ${text}` : `${t} ${text}`);
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n');
+}
+async function exportRoom(id) {
+  const c = charOf(id);
+  const p = keyParts(Date.now());
+  const name = `${c.name}_대화_${p.year.slice(2)}${p.month}${p.day}.txt`;
+  const text = exportText(id);
+  const file = new File([text], name, { type: 'text/plain' });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); return; }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
 }
 function updateTabBadge() {
   const n = CFG.chars.reduce((s, c) => s + (c.id === CUR ? 0 : unreadOf(c.id)), 0);
@@ -392,6 +589,7 @@ function callLabel(m) {
   if (m.status === 'missed') return '부재중 전화';
   if (m.status === 'declined') return '통화 거절';
   if (m.status === 'cancel') return '통화 취소';
+  if (m.status === 'noanswer') return '응답 없음';
   return (m.video ? '영상통화 ' : '음성통화 ') + mmss(m.dur || 0);
 }
 function sideOf(m) {
@@ -453,6 +651,17 @@ function render(forceBottom) {
     row.className = `msg ${side}` + (tail ? ' tail' : '') + (gap ? ' gap' : '') + (m.pending ? ' pending' : '');
     if (SRCH.hits[SRCH.idx] === m.id) row.classList.add('hit');
 
+    if (m.replyTo) {
+      const q = roomOf(id).messages.find((x) => x.id === m.replyTo);
+      if (q) {
+        const qd = document.createElement('button');
+        qd.type = 'button';
+        qd.className = 'quote';
+        qd.textContent = previewOf(q);
+        qd.onclick = () => jumpTo(q.id);
+        row.appendChild(qd);
+      }
+    }
     if (m.kind === 'sticker') {
       const w = document.createElement('div');
       w.className = 'sticker-msg';
@@ -474,7 +683,7 @@ function render(forceBottom) {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'game-card';
-      const name = m.game === 'pool' ? '8볼' : '오목';
+      const name = gameName(m.game);
       const status = !g ? '' : g.status === 'done'
         ? (g.winner === 'me' ? `${c.myName || '나'} 승리` : `${c.name} 승리`)
         : '진행 중 · 눌러서 하기';
@@ -490,7 +699,23 @@ function render(forceBottom) {
       linkify(b, m.text || '', SRCH.q);
       row.appendChild(b);
     }
-    if ((m.role === 'char' || m.role === 'me') && !m.pending && (!m.kind || m.kind === 'sticker')) onLongPress(row.firstChild, () => openMsgMenu(id, m.id));
+    const main = row.lastChild;
+    if (m.react && (m.react.me || m.react.char)) {
+      const rx = document.createElement('div');
+      rx.className = 'reacts';
+      for (const who of ['char', 'me']) {
+        if (!m.react[who]) continue;
+        const b = document.createElement('span');
+        b.className = 'react ' + who;
+        b.textContent = m.react[who];
+        rx.appendChild(b);
+      }
+      main.appendChild(rx);
+    }
+    if ((m.role === 'char' || m.role === 'me') && !m.pending && (!m.kind || m.kind === 'sticker')) {
+      onLongPress(main, () => openMsgMenu(id, m.id));
+      onSwipeReply(row, () => startReply(id, m.id));
+    }
     if (i === lastMe && receipt) {
       const rc = document.createElement('div');
       rc.className = 'receipt';
@@ -535,17 +760,30 @@ function onLongPress(el, fn) {
   const cancel = () => { clearTimeout(t); t = null; };
   el.addEventListener('touchstart', (e) => {
     const p = e.touches[0]; sx = p.clientX; sy = p.clientY;
-    t = setTimeout(() => { t = null; if (navigator.vibrate) navigator.vibrate(10); fn(); }, 450);
+    t = setTimeout(() => { t = null; el._lp = Date.now(); if (navigator.vibrate) navigator.vibrate(10); fn(); }, 450);
   }, { passive: true });
   el.addEventListener('touchmove', (e) => { const p = e.touches[0]; if (Math.abs(p.clientX - sx) + Math.abs(p.clientY - sy) > 10) cancel(); }, { passive: true });
   el.addEventListener('touchend', cancel);
   el.addEventListener('touchcancel', cancel);
   el.addEventListener('contextmenu', (e) => { e.preventDefault(); cancel(); fn(); });
 }
+const justLongPressed = (el) => !!el._lp && Date.now() - el._lp < 800;
 function openMsgMenu(id, mid) {
   const m = roomOf(id).messages.find((x) => x.id === mid);
   if (!m) return;
   const s = openSheet();
+  const rx = document.createElement('div');
+  rx.className = 'react-pick';
+  const mine = m.react && m.react.me;
+  for (const e of REACTIONS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = e;
+    if (mine === e) b.className = 'on';
+    b.onclick = () => setReaction(id, mid, mine === e ? null : e);
+    rx.appendChild(b);
+  }
+  s.appendChild(rx);
   const g = document.createElement('div');
   g.className = 'group action-group';
   const add = (label, fn, cls) => {
@@ -556,6 +794,7 @@ function openMsgMenu(id, mid) {
     b.onclick = fn;
     g.appendChild(b);
   };
+  add('답장', () => { closeSheet(); startReply(id, mid); });
   if (!m.kind) add('수정', () => editMsg(id, mid));
   add('삭제', () => deleteMsg(id, mid), 'danger');
   s.appendChild(g);
@@ -569,6 +808,70 @@ function openMsgMenu(id, mid) {
   c.appendChild(cb);
   s.appendChild(c);
 }
+const REACTIONS = ['❤️', '👍', '👎', 'ㅋㅋ', '‼️', '❓'];
+async function setReaction(id, mid, emoji) {
+  closeSheet();
+  const m = roomOf(id).messages.find((x) => x.id === mid);
+  if (!m) return;
+  m.react = Object.assign({}, m.react, { me: emoji || undefined });
+  if (!emoji) delete m.react.me;
+  render();
+  try {
+    await saveRoom(id, (o) => {
+      const x = o.messages.find((y) => y.id === mid);
+      if (!x) return false;
+      x.react = Object.assign({}, x.react);
+      if (emoji) x.react.me = emoji; else delete x.react.me;
+    }, 'chat: 반응');
+  } catch (e) { toast('저장하지 못했어요 · ' + e.message); }
+}
+
+/* ---------- 답장 (인용) ---------- */
+let REPLY = null;
+function startReply(id, mid) {
+  const m = roomOf(id).messages.find((x) => x.id === mid);
+  if (!m || CUR !== id) return;
+  REPLY = { id, mid };
+  const c = charOf(id);
+  $('#replyWho').textContent = m.role === 'me' ? '나에게 답장' : `${c.name}에게 답장`;
+  $('#replyText').textContent = previewOf(m);
+  $('#replyBar').hidden = false;
+  $('#input').focus();
+}
+function cancelReply() { REPLY = null; $('#replyBar').hidden = true; }
+function jumpTo(mid) {
+  const el = document.getElementById('m-' + mid);
+  if (!el) return;
+  el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  el.classList.add('flash');
+  setTimeout(() => el.classList.remove('flash'), 1200);
+}
+function onSwipeReply(row, fn) {
+  let sx = 0, sy = 0, dx = 0, on = false, locked = false;
+  row.addEventListener('touchstart', (e) => { const p = e.touches[0]; sx = p.clientX; sy = p.clientY; dx = 0; on = true; locked = false; }, { passive: true });
+  row.addEventListener('touchmove', (e) => {
+    if (!on) return;
+    const p = e.touches[0];
+    const mx = p.clientX - sx, my = p.clientY - sy;
+    if (!locked) {
+      if (Math.abs(my) > 10 && Math.abs(my) > Math.abs(mx)) { on = false; return; }
+      if (mx > 10) locked = true; else return;
+    }
+    dx = Math.max(0, Math.min(70, mx));
+    row.style.transform = `translateX(${dx}px)`;
+  }, { passive: true });
+  const end = () => {
+    if (!on) return;
+    on = false;
+    row.style.transition = 'transform .2s';
+    row.style.transform = '';
+    setTimeout(() => { row.style.transition = ''; }, 220);
+    if (dx > 50) { if (navigator.vibrate) navigator.vibrate(8); fn(); }
+  };
+  row.addEventListener('touchend', end);
+  row.addEventListener('touchcancel', end);
+}
+
 function editMsg(id, mid) {
   const m = roomOf(id).messages.find((x) => x.id === mid);
   if (!m) return;
@@ -620,7 +923,13 @@ function onSend() {
   autosize();
   const lines = text.split('\n').map((x) => x.trim()).filter(Boolean);
   const now = Date.now();
-  lines.forEach((t, i) => queueMsg(CUR, { id: uid(), role: 'me', text: t, ts: now + i, pending: true }));
+  const replyTo = REPLY && REPLY.id === CUR ? REPLY.mid : null;
+  cancelReply();
+  lines.forEach((t, i) => {
+    const m = { id: uid(), role: 'me', text: t, ts: now + i, pending: true };
+    if (i === 0 && replyTo) m.replyTo = replyTo;
+    queueMsg(CUR, m);
+  });
 }
 function queueMsg(id, m) {
   const r = rt(id);
@@ -640,11 +949,24 @@ function onTyping() {
   if (!CUR) return;
   const r = rt(CUR);
   if (r.outbox.length && !r.busy) scheduleFlush(CUR);
+  if (r.replyWait) waitThenReply(CUR);
+}
+// 게임이 끝난 뒤: 10초 동안 내가 아무것도 안 치면 그때 답장을 받는다. 치다가 멈추면 거기서 다시 10초.
+function waitThenReply(id) {
+  const r = rt(id);
+  clearTimeout(r.replyWait);
+  r.replyWait = setTimeout(() => {
+    r.replyWait = null;
+    if (r.busy || r.outbox.length) return;          // 그새 메시지를 보냈으면 그쪽에서 같이 답장받음
+    r.busy = true;
+    askReply(id).finally(() => { r.busy = false; rerender(id); });
+  }, 10000);
 }
 
 async function flush(id) {
   const r = rt(id);
   if (r.busy || !r.outbox.length) return;
+  clearTimeout(r.replyWait); r.replyWait = null;
   r.busy = true;
   r.failed = null;
   const batch = r.outbox.slice();
@@ -670,7 +992,7 @@ async function flush(id) {
 function lastIsChar(id) {
   const ms = roomOf(id).messages.filter((m) => !m.callId);
   const last = ms[ms.length - 1];
-  return !!last && (last.role === 'char' || !!last.ignored);
+  return !!last && (last.role === 'char' || !!last.ignored || !!(last.react && last.react.char) || !!roomOf(id).pendingWake);
 }
 
 async function askReply(id) {
@@ -715,7 +1037,7 @@ async function checkUnanswered(id) {
   if (r.busy || r.outbox.length) return;
   const ms = roomOf(id).messages.filter((m) => !m.callId);
   const last = ms[ms.length - 1];
-  if (!last || last.role === 'char' || last.ignored) {
+  if (!last || last.role === 'char' || last.ignored || (last.react && last.react.char) || roomOf(id).pendingWake) {
     if (r.failed && r.failed.stage === 'idle') { r.failed = null; rerender(id); }
     return;
   }
@@ -989,23 +1311,25 @@ async function nameStickersWithAI() {
 function openGameMenu() {
   if (!CUR) return;
   const s = openSheet();
-  s.innerHTML = '<div class="sheet-title">게임 보내기</div>';
-  const row = document.createElement('div');
-  row.className = 'game-pick';
-  for (const [type, label] of [['omok', '오목'], ['pool', '8볼']]) {
+  s.classList.add('game-sheet');
+  s.innerHTML = '<div class="game-sheet-head"><span class="game-sheet-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="3" y="7" width="18" height="11" rx="5"/><path d="M8 11v3M6.5 12.5h3"/><circle cx="15.5" cy="11.5" r=".9" fill="currentColor"/><circle cx="17.5" cy="13.5" r=".9" fill="currentColor"/></svg></span><b>게임</b></div>';
+  const grid = document.createElement('div');
+  grid.className = 'game-grid';
+  for (const [type, label] of GAMES) {
     const b = document.createElement('button');
     b.type = 'button';
+    b.className = 'game-tile';
     b.innerHTML = '<img alt=""><span></span>';
-    b.querySelector('img').src = Games.thumb(type, Games.newState(type), 'new-' + type);
+    b.querySelector('img').src = Games.thumb(type, Games.newState(type), 'tile-' + type);
     b.querySelector('span').textContent = label;
     b.onclick = () => { closeSheet(); sendGame(CUR, type); };
-    row.appendChild(b);
+    grid.appendChild(b);
   }
-  s.appendChild(row);
+  s.appendChild(grid);
 }
 async function sendGame(id, type) {
   const gid = 'g' + uid();
-  const label = type === 'pool' ? '8볼' : '오목';
+  const label = gameName(type);
   const msg = { id: uid(), role: 'me', kind: 'game', game: type, gid, text: `(${label} 게임 신청)`, ts: Date.now() };
   const game = { type, status: 'playing', state: Games.newState(type), winner: null };
   roomOf(id).messages.push(msg);
@@ -1023,7 +1347,7 @@ function openGame(id, gid) {
   if (!g) { toast('게임 정보를 찾을 수 없어요'); return; }
   const c = charOf(id);
   $('#gameScreen').hidden = false;
-  $('#gameTitle').textContent = (g.type === 'pool' ? '8볼' : '오목') + ' · ' + c.name;
+  $('#gameTitle').textContent = gameName(g.type) + ' · ' + c.name;
   Games.open({
     type: g.type,
     state: g.state,
@@ -1037,7 +1361,7 @@ function openGame(id, gid) {
     },
     onEnd: (winner, state) => {
       g.state = state; g.status = 'done'; g.winner = winner;
-      const label = g.type === 'pool' ? '8볼' : '오목';
+      const label = gameName(g.type);
       const text = `${label} · ${winner === 'me' ? (c.myName || '나') : c.name} 승리`;
       const note = { id: uid(), role: 'sys', kind: 'gameEnd', gid, text, winner, ts: Date.now() };
       roomOf(id).messages.push(note);
@@ -1045,8 +1369,7 @@ function openGame(id, gid) {
         o.games[gid] = Object.assign(o.games[gid] || {}, { type: g.type, state, status: 'done', winner });
         if (!o.messages.some((m) => m.id === note.id)) o.messages.push(note);
       }, 'game: 끝').then(() => {
-        const r = rt(id);
-        if (!r.busy) { r.busy = true; askReply(id).finally(() => { r.busy = false; rerender(id); }); }
+        waitThenReply(id);
       }).catch((e) => toast('결과를 저장하지 못했어요 · ' + e.message));
     }
   });
@@ -1180,6 +1503,18 @@ async function callReply() {
   try {
     const run = await runJob('call', call.roomId);
     await loadRoom(call.roomId);
+    const rec = roomOf(call.roomId).messages.find((m) => m.kind === 'call' && m.callId === call.callId);
+    if (rec && rec.status === 'noanswer') {
+      if (CALL === call) {
+        CALL = null;
+        clearInterval(call.tick);
+        clearTimeout(call.timer);
+        $('#callScreen').hidden = true;
+        toast(`${charOf(call.roomId).name}이(가) 받지 않아요`);
+        if (CUR) render(true);
+      }
+      return;
+    }
     if (run.conclusion !== 'success') throw new Error('통화 답이 실패했어요 (Actions 탭 확인)');
   } catch (e) {
     call.failed = e.message;
@@ -1323,6 +1658,11 @@ function openCharEdit(id) {
   $('#cMyPersona').value = c.myPersona || '';
   $('#cProactive').value = c.proactive || 'off';
   $('#cCalls').checked = !!c.calls;
+  $('#cSleepFrom').value = c.sleepFrom ?? '';
+  $('#cSleepTo').value = c.sleepTo ?? '';
+  const sem = c.semester || {};
+  [['#cS1From', 's1From'], ['#cS1To', 's1To'], ['#cS2From', 's2From'], ['#cS2To', 's2To']]
+    .forEach(([el, k]) => { $(el).value = sem[k] ? sem[k].replace('-', '.').replace(/(^|\.)0/g, '$1') : ''; });
   $('#charDelete').hidden = !id || CFG.chars.length <= 1;
   $('#charMsg').hidden = true;
   pendingAvatar = undefined;
@@ -1356,6 +1696,14 @@ function onAvatarPick(e) {
   img.onerror = () => { URL.revokeObjectURL(url); alert('사진을 열 수 없어요'); };
   img.src = url;
 }
+function monthDay(v) {
+  const m = String(v).trim().match(/^(\d{1,2})\s*[.\/\-월]\s*(\d{1,2})\s*일?$/);
+  if (!m) return null;
+  const mo = +m[1], d = +m[2];
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  return String(mo).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+}
+function hourOrNull(v) { v = String(v).trim(); if (v === '') return null; const n = parseInt(v, 10); return isNaN(n) ? null : ((n % 24) + 24) % 24; }
 async function saveChar() {
   const name = $('#cName').value.trim();
   if (!name) { $('#charMsg').textContent = '이름을 넣어주세요'; $('#charMsg').hidden = false; return; }
@@ -1366,8 +1714,16 @@ async function saveChar() {
     myName: $('#cMyName').value.trim(),
     myPersona: $('#cMyPersona').value,
     proactive: $('#cProactive').value,
-    calls: $('#cCalls').checked
+    calls: $('#cCalls').checked,
+    sleepFrom: hourOrNull($('#cSleepFrom').value),
+    sleepTo: hourOrNull($('#cSleepTo').value)
   };
+  const semIn = ['#cS1From', '#cS1To', '#cS2From', '#cS2To'].map(el => $(el).value.trim());
+  if (semIn.some(Boolean)) {
+    const sem = semIn.map(monthDay);
+    if (sem.some(v => !v)) { $('#charMsg').textContent = '학기 일정은 네 칸 모두 3.2처럼 월.일로 넣어주세요'; $('#charMsg').hidden = false; return; }
+    values.semester = { s1From: sem[0], s1To: sem[1], s2From: sem[2], s2To: sem[3] };
+  } else values.semester = null;
   if (pendingAvatar !== undefined) values.avatar = pendingAvatar;
   const { id, isNew } = editingChar;
   const btn = $('#charSave');
@@ -1406,7 +1762,10 @@ function openSettings() {
   if (c.timezone && !zones.some((z) => z[0] === c.timezone)) zones.unshift([c.timezone, c.timezone]);
   for (const [v, label] of zones) { const o = document.createElement('option'); o.value = v; o.textContent = `${label} (${v})`; sel.appendChild(o); }
   sel.value = c.timezone;
+  $('#setTheme').value = store.get('theme') || 'system';
   $('#setMaxBubbles').value = c.maxBubbles;
+  $('#setRecent').value = c.recentCount || 20;
+  $('#setWeatherCity').value = c.weatherCity || '';
   $('#setProvider').value = c.provider;
   $('#setModel').value = c.model;
   $('#setModel').placeholder = DEFAULT_MODELS[c.provider];
@@ -1424,6 +1783,8 @@ async function saveSettings() {
   const values = {
     timezone: $('#setTimezone').value,
     maxBubbles: clamp($('#setMaxBubbles').value, 1, 10, 4),
+    recentCount: clamp($('#setRecent').value, 6, 80, 20),
+    weatherCity: $('#setWeatherCity').value.trim(),
     provider,
     model: $('#setModel').value.trim() || DEFAULT_MODELS[provider],
     geminiModel: $('#setGeminiModel').value.trim() || 'gemini-2.5-flash',
@@ -1504,6 +1865,13 @@ function autosize() {
   t.style.height = Math.min(t.scrollHeight + 2, 120) + 'px';
   $('#sendBtn').disabled = !t.value.trim();
 }
+function applyTheme() {
+  const t = store.get('theme') || 'system';
+  if (t === 'system') document.documentElement.removeAttribute('data-theme');
+  else document.documentElement.setAttribute('data-theme', t);
+  const dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+  for (const m of document.querySelectorAll('meta[name="theme-color"]')) m.setAttribute('content', dark ? '#000000' : '#ffffff');
+}
 function setupViewport() {
   const vv = window.visualViewport;
   const apply = () => {
@@ -1540,7 +1908,8 @@ function bindUI() {
   $('#sheetDim').onclick = closeSheet;
 
   // 채팅방
-  $('#chatBack').onclick = showHome;
+  $('#chatBack').onclick = () => { cancelReply(); showHome(); };
+  $('#replyCancel').onclick = cancelReply;
   $('#chatSearchBtn').onclick = () => ($('#searchBar').hidden ? openSearch() : closeSearch());
   $('#chatCallBtn').onclick = () => { if (CUR) startCall(CUR); };
   $('#chatVideoBtn').onclick = () => { if (CUR) startCall(CUR, true); };
@@ -1572,6 +1941,8 @@ function bindUI() {
 
   // 설정
   $('#saveSettings').onclick = saveSettings;
+  $('#setTheme').addEventListener('change', (e) => { store.set('theme', e.target.value); applyTheme(); });
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
   $('#setProvider').addEventListener('change', (e) => {
     const p = e.target.value, m = $('#setModel').value.trim();
     $('#setModel').placeholder = DEFAULT_MODELS[p];

@@ -14,7 +14,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="icon" type="image/png" href="icon-192.png">
-  <link rel="stylesheet" href="style.css?v=10">
+  <link rel="stylesheet" href="style.css?v=15">
 </head>
 <body>
 <div id="app">
@@ -69,10 +69,17 @@
       <button id="saveSettings" class="nav-text bold" type="button">저장</button>
     </header>
     <div class="scroll pad">
+      <div class="group-label">화면</div>
+      <div class="group">
+        <label class="cell"><span>모드</span>
+          <select id="setTheme"><option value="system">시스템 따라가기</option><option value="light">라이트</option><option value="dark">다크</option></select></label>
+      </div>
       <div class="group-label">기본</div>
       <div class="group">
         <label class="cell"><span>시간대</span><select id="setTimezone"></select></label>
         <label class="cell"><span>말풍선 최대 개수</span><input id="setMaxBubbles" type="number" min="1" max="10" inputmode="numeric"></label>
+        <label class="cell"><span>날씨 지역</span><input id="setWeatherCity" type="text" placeholder="서울 (비우면 날씨 안 봄)"></label>
+        <label class="cell"><span>최근 대화 몇 개 보내기</span><input id="setRecent" type="number" min="6" max="80" inputmode="numeric"></label>
       </div>
       <div class="group-label">AI</div>
       <div class="group">
@@ -86,6 +93,7 @@
         <label class="cell"><span>부터 (시)</span><input id="setActiveFrom" type="number" min="0" max="23" inputmode="numeric"></label>
         <label class="cell"><span>까지 (시)</span><input id="setActiveTo" type="number" min="1" max="24" inputmode="numeric"></label>
       </div>
+      <p class="foot">답장할 때 최근 메시지만 AI에게 보내고, 그 앞은 날짜별 요약과 장기 기억으로 넘겨요. 숫자가 작을수록 싸요. (20개 = 대략 10턴)</p>
       <p id="settingsMsg" class="foot" hidden></p>
       <div class="group-label">알림</div>
       <div class="group"><button id="pushBtn" class="cell link" type="button">이 기기에서 알림 켜기</button></div>
@@ -127,6 +135,11 @@
       <button id="searchClose" class="nav-text" type="button">취소</button>
     </div>
     <main id="messages" class="messages"></main>
+    <div id="replyBar" class="reply-bar" hidden>
+      <div class="reply-body"><small id="replyWho"></small><p id="replyText"></p></div>
+      <button id="replyCancel" class="reply-x" type="button" aria-label="답장 취소">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
     <footer class="composer">
       <button id="plusBtn" class="plus-btn" type="button" aria-label="게임">
         <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -176,6 +189,20 @@
           </select></label>
         <label class="cell switch-cell"><span>선톡 대신 전화도 걸기</span><input id="cCalls" type="checkbox" class="switch"></label>
       </div>
+      <div class="group-label">자는 시간</div>
+      <div class="group">
+        <label class="cell"><span>잠드는 시각 (시)</span><input id="cSleepFrom" type="number" min="0" max="23" inputmode="numeric" placeholder="안 잠"></label>
+        <label class="cell"><span>일어나는 시각 (시)</span><input id="cSleepTo" type="number" min="0" max="23" inputmode="numeric" placeholder="안 잠"></label>
+      </div>
+      <p class="foot">자는 동안 보낸 문자는 안 읽어요. 일어나면 쌓인 문자를 읽고 답장해요 (일어난 뒤 한 시간 안). 전화도 안 받아요.</p>
+      <div class="group-label">학기 일정</div>
+      <div class="group">
+        <label class="cell"><span>1학기 개강</span><input id="cS1From" type="text" inputmode="decimal" placeholder="3.2"></label>
+        <label class="cell"><span>1학기 종강</span><input id="cS1To" type="text" inputmode="decimal" placeholder="6.20"></label>
+        <label class="cell"><span>2학기 개강</span><input id="cS2From" type="text" inputmode="decimal" placeholder="9.1"></label>
+        <label class="cell"><span>2학기 종강</span><input id="cS2To" type="text" inputmode="decimal" placeholder="12.19"></label>
+      </div>
+      <p class="foot">월.일로 넣어요. 네 칸을 다 채우면 지금이 학기 중인지 방학인지 알고 말해요. 비우면 안 써요.</p>
       <p id="charMsg" class="foot" hidden></p>
       <div class="group"><button id="charDelete" class="cell link danger" type="button">친구 삭제</button></div>
     </div>
@@ -259,8 +286,8 @@
 
   <div id="toast" class="toast" hidden></div>
 </div>
-<script src="core.js?v=10"></script>
-<script src="games.js?v=10"></script>
-<script src="app.js?v=10"></script>
+<script src="core.js?v=15"></script>
+<script src="games.js?v=15"></script>
+<script src="app.js?v=15"></script>
 </body>
 </html>
