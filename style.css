@@ -405,3 +405,117 @@ mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 1
   background: rgba(60,60,67,.92); color: #fff; font-size: 13.5px; padding: 10px 15px; border-radius: 12px;
   z-index: 60; max-width: 86%; text-align: center;
 }
+
+/* =========================================================
+   아이폰 메시지 앱 실제 화면에 맞춘 크기·모양 (캡처 기준)
+   ========================================================= */
+:root {
+  --glass: rgba(255, 255, 255, .88);
+  --glass-line: rgba(0, 0, 0, .06);
+  --glass-shadow: 0 1px 8px rgba(0, 0, 0, .10);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --glass: rgba(37, 37, 39, .92);
+    --glass-line: rgba(255, 255, 255, .09);
+    --glass-shadow: none;
+  }
+}
+html, body { font-size: 17px; }
+
+/* 위쪽: 둥근 유리 버튼들 */
+.chatbar {
+  background: var(--bg); border-bottom: 0;
+  padding: calc(env(safe-area-inset-top) + 4px) 14px 4px; align-items: start;
+}
+.chatbar .nav-back {
+  margin-top: 6px; height: 44px; min-width: 0; padding: 0 12px 0 8px; gap: 6px; border-radius: 22px;
+  background: var(--glass); border: 0.5px solid var(--glass-line); box-shadow: var(--glass-shadow); color: var(--text);
+}
+.chatbar .nav-back svg { width: 26px; height: 26px; }
+.back-badge {
+  background: var(--text); color: var(--bg); font-size: 15px; font-weight: 500;
+  line-height: 26px; min-width: 26px; padding: 0 8px; border-radius: 13px;
+}
+.chat-head { gap: 0; }
+.chat-head .avatar { width: 60px; height: 60px; font-size: 22px; }
+.chat-head span {
+  margin-top: -6px; position: relative; font-size: 15px; gap: 4px; max-width: 200px;
+  background: var(--glass); border: 0.5px solid var(--glass-line); box-shadow: var(--glass-shadow);
+  padding: 6px 12px 6px 14px; border-radius: 18px;
+}
+.chat-head b { font-weight: 600; }
+.chat-head span svg { width: 11px; height: 11px; }
+.chat-actions {
+  margin-top: 6px; height: 44px; padding: 0 6px; gap: 0; border-radius: 22px;
+  background: var(--glass); border: 0.5px solid var(--glass-line); box-shadow: var(--glass-shadow);
+}
+.chat-actions .nav-icon { color: var(--text); padding: 0 8px; }
+.chat-actions .nav-icon svg { width: 21px; height: 21px; }
+#chatCallBtn.live { color: var(--green); }
+
+/* 말풍선 */
+.messages { padding: 4px 16px 12px; }
+.stamp { font-size: 13px; margin: 18px 0 8px; font-weight: 500; }
+.stamp b { font-weight: 600; }
+.msg { margin-top: 4px; }
+.msg.gap { margin-top: 12px; }
+.bubble {
+  position: relative; max-width: 75%;
+  font-size: 17px; line-height: 22px; padding: 7px 14px; border-radius: 19px;
+}
+.msg.me.tail .bubble, .msg.char.tail .bubble { border-radius: 19px; }
+.msg.tail { margin-bottom: 2px; }
+/* 꼬리 */
+.msg.tail .bubble::before, .msg.tail .bubble::after { content: ''; position: absolute; bottom: 0; height: 20px; }
+.msg.me.tail .bubble::before { right: -7px; width: 20px; background: var(--me); border-bottom-left-radius: 16px 14px; }
+.msg.me.tail .bubble::after { right: -10px; width: 10px; background: var(--bg); border-bottom-left-radius: 10px; }
+.msg.char.tail .bubble::before { left: -7px; width: 20px; background: var(--char); border-bottom-right-radius: 16px 14px; }
+.msg.char.tail .bubble::after { left: -10px; width: 10px; background: var(--bg); border-bottom-right-radius: 10px; }
+.msg.tail .bubble.typing::before, .msg.tail .bubble.typing::after { display: none; }
+.msg.me.tail { padding-right: 2px; }
+.msg.char.tail { padding-left: 2px; }
+.call-bubble svg { width: 16px; height: 16px; }
+.receipt { font-size: 12px; margin: 3px 4px 0; }
+.typing { padding: 12px 14px !important; gap: 4px; }
+.typing i { width: 8px; height: 8px; }
+.sticker-msg img { max-width: 130px; max-height: 130px; }
+.game-card { width: 220px; border-radius: 18px; }
+.game-card img { height: 120px; }
+.game-cap { padding: 7px 12px 8px; }
+.game-cap b { font-size: 15px; }
+.game-cap small { font-size: 13px; }
+.retry p { font-size: 13px; }
+.retry button { font-size: 15px; }
+
+/* 아래 입력칸 */
+.composer { gap: 10px; padding: 6px 16px calc(env(safe-area-inset-bottom) + 8px); align-items: flex-end; }
+.plus-btn {
+  width: 42px; height: 42px; margin-bottom: 0; color: var(--text);
+  background: var(--glass); border: 0.5px solid var(--glass-line); box-shadow: var(--glass-shadow);
+}
+.plus-btn svg { width: 22px; height: 22px; }
+.input-pill {
+  min-height: 42px; border-radius: 21px; padding: 4px 5px 4px 16px; align-items: flex-end;
+  background: var(--glass); border: 0.5px solid var(--glass-line); box-shadow: var(--glass-shadow);
+}
+.input-pill textarea { font-size: 17px; line-height: 22px; padding: 6px 0 4px; }
+.input-pill textarea::placeholder { color: var(--sub); }
+.emo-btn { width: 34px; height: 34px; }
+.emo-btn svg { width: 23px; height: 23px; }
+.send-btn { width: 32px; height: 32px; margin: 1px 0 1px 2px; }
+.send-btn svg { width: 17px; height: 17px; }
+
+/* 메시지 목록 */
+.navbar .nav-text, .navbar .nav-back, .navbar .nav-icon { font-size: 17px; }
+.nav-title { font-size: 17px; }
+.big-title { font-size: 34px; margin: 0 0 10px; }
+.search-field { border-radius: 10px; padding: 0 10px; margin: 0 16px 8px; }
+.search-field input { font-size: 17px; padding: 8px 0; }
+.room-row { padding: 10px 16px 0 6px; gap: 10px; }
+.room-row .avatar { width: 52px; height: 52px; font-size: 19px; }
+.unread-dot { width: 10px; height: 10px; margin-top: 21px; }
+.room-top b { font-size: 17px; }
+.room-top small { font-size: 15px; }
+.room-prev { font-size: 15px; line-height: 20px; margin-top: 2px; }
+.room-main { padding-bottom: 11px; }
