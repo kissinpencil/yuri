@@ -22,7 +22,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -439,14 +439,12 @@ def world_info(cfg):
         except Exception as e:
             print("날씨 못 가져옴:", e)
     try:
-        hol = get_json(f"https://date.nager.at/api/v3/PublicHolidays/{n.year}/KR")
+        hol = dict(holidays(n.year))
         if n.month == 12:
-            hol += get_json(f"https://date.nager.at/api/v3/PublicHolidays/{n.year + 1}/KR")
+            hol.update(holidays(n.year + 1))
         today = n.date()
-        for h in hol:
-            hd = datetime.strptime(h["date"], "%Y-%m-%d").date()
+        for hd, name in sorted(hol.items()):
             diff = (hd - today).days
-            name = h.get("localName") or h.get("name")
             if diff == 0:
                 lines.append(f"- 오늘은 공휴일({name})이다.")
             elif diff == 1:
@@ -473,6 +471,34 @@ def sticker_names(stk):
     return [s.get("name") for s in stk.get("items", []) if s.get("name")]
 
 
+_HOL = {}
+
+
+def holidays(year):
+    """그해 한국 공휴일 {날짜: 이름}. 못 가져오면 빈 것."""
+    if year not in _HOL:
+        try:
+            _HOL[year] = {datetime.strptime(h["date"], "%Y-%m-%d").date(): (h.get("localName") or h.get("name"))
+                          for h in get_json(f"https://date.nager.at/api/v3/PublicHolidays/{year}/KR")}
+        except Exception as e:
+            print("공휴일 못 가져옴:", e)
+            _HOL[year] = {}
+    return _HOL[year]
+
+
+def is_red(x):
+    return x.weekday() >= 5 or x in holidays(x.year)
+
+
+def to_weekday(x, step):
+    """빨간날이면 평일이 나올 때까지 하루씩 옮김 (개강은 뒤로, 종강은 앞으로)."""
+    for _ in range(10):
+        if not is_red(x):
+            break
+        x += timedelta(days=step)
+    return x
+
+
 def semester_info(cfg, ch):
     """학기 중인지 방학인지. 학기 일정이 없으면 빈 글."""
     sem = ch.get("semester") or {}
@@ -485,9 +511,11 @@ def semester_info(cfg, ch):
         mo, dd = map(int, sem[k].split("-"))
         for day in (dd, 28):
             try:
-                return date(yr, mo, day)
+                x = date(yr, mo, day)
+                break
             except ValueError:
                 continue
+        return to_weekday(x, 1 if k.endswith("From") else -1)
 
     def kd(x):
         return f"{x.month}월 {x.day}일"
