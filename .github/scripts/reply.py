@@ -424,9 +424,19 @@ def build_system(cfg, ch, summary, stk, extra):
     return "\n\n".join(parts)
 
 
-def chat_rules(cfg, stk):
+def pick_count(cfg):
+    """이번 답장 말풍선 개수. 1~2개가 제일 많고 가끔 길게."""
     n = int(cfg.get("maxBubbles") or 4)
-    s = (f"- 메신저로 문자를 주고받고 있다. 실제 문자처럼 쓴다. 말풍선 하나에 한 줄, 줄바꿈으로 나눠서 최대 {n}줄.\n"
+    k = random.choices([1, 2, 3, 4, 5], weights=[34, 36, 18, 8, 4])[0]
+    return max(1, min(k, n))
+
+
+def chat_rules(cfg, stk, k=None):
+    n = int(cfg.get("maxBubbles") or 4)
+    k = k or pick_count(cfg)
+    s = (f"- 메신저로 문자를 주고받고 있다. 실제 문자처럼 쓴다. 말풍선 하나에 한 줄, 줄바꿈으로 나눈다.\n"
+         f"- 이번 답장은 {k}줄 정도가 자연스럽다. 상황에 따라 더 짧아도 되고, 최대 {n}줄을 넘기지 않는다. 줄 수를 채우려고 말을 늘리지 않는다.\n"
+         "- 네가 최근에 보낸 문장이나 표현을 그대로 다시 쓰지 않는다. 특히 바로 전 답장과 같은 말, 같은 말투 패턴을 반복하지 않는다.\n"
          "- 지문, 괄호 속 행동 묘사, 이름 표시 없이 보낼 메시지 내용만 쓴다.\n"
          "- (이모티콘: 이름)은 상대가 보낸 이모티콘이다. 유튜브 링크 아래 [영상 내용]은 상대가 보낸 영상을 네가 본 것이다.\n"
          "- 게임 결과나 통화 기록 같은 괄호 속 안내는 실제로 있었던 일이다.")
@@ -565,6 +575,28 @@ def parse_reply(text, ch, cfg, stk, allow_stickers=True):
     return out
 
 
+def _norm(t):
+    return re.sub(r"[\s.,!?~…·'\"ㅋㅎㅠㅜ]+", "", t or "")
+
+
+def drop_repeats(items, msgs, n=30):
+    """최근 캐릭터 말과 똑같은 말풍선은 뺀다."""
+    recent = {_norm(m.get("text")) for m in msgs[-n:] if m.get("role") == "char" and not m.get("kind")}
+    recent.discard("")
+    out, seen = [], set()
+    for it in items:
+        if "kind" in it:
+            out.append(it)
+            continue
+        k = _norm(it["text"])
+        if k and (k in recent or k in seen):
+            print("반복이라 뺌:", it["text"])
+            continue
+        seen.add(k)
+        out.append(it)
+    return out
+
+
 def summarize(cfg, ch, old_summary, msgs, stk):
     me = ch.get("myName") or "상대"
     by_id = {s["id"]: s for s in stk.get("items", [])}
@@ -672,7 +704,16 @@ def run_chat(cfg, ch, stk):
         print("읽씹")
         return
     reply = reply.replace("(읽씹)", "")
-    items = parse_reply(reply, ch, cfg, stk)
+    items = drop_repeats(parse_reply(reply, ch, cfg, stk), room["messages"])
+    if not [i for i in items if "kind" not in i]:
+        print("반복만 있어서 다시 받아요")
+        turns = to_turns(context, ch, stk)
+        turns[-1]["content"] += "\n(방금 쓴 답이 전에 했던 말과 똑같았다. 다른 말로 다시 답한다.)"
+        try:
+            reply = call_ai(cfg, system, turns, 1024).replace("(읽씹)", "")
+        except Fail as e:
+            die(str(e))
+        items = drop_repeats(parse_reply(reply, ch, cfg, stk), room["messages"]) or parse_reply(reply, ch, cfg, stk)
     if not items:
         die("AI가 빈 답장을 줬어요")
     base = now_ms()
@@ -726,6 +767,7 @@ def run_call(cfg, ch, stk):
     except Fail as e:
         die(str(e))
     items = [it for it in parse_reply(reply, ch, cfg, stk, allow_stickers=False) if "kind" not in it]
+    items = drop_repeats(items, room["messages"]) or items
     if not items:
         die("AI가 빈 답을 줬어요")
     base = now_ms()
@@ -811,6 +853,7 @@ def proactive_one(cfg, ch, stk, min_hours, chance):
         print(ch["name"], "패스")
         return
     items = parse_reply(reply, ch, cfg, stk, allow_stickers=not do_call)
+    items = drop_repeats(items, room["messages"])
     if not items:
         return
     base = now_ms()
