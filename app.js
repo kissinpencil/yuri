@@ -490,7 +490,7 @@ function render(forceBottom) {
       linkify(b, m.text || '', SRCH.q);
       row.appendChild(b);
     }
-    if (m.role === 'char' && (!m.kind || m.kind === 'sticker')) onLongPress(row.firstChild, () => openMsgMenu(id, m.id));
+    if ((m.role === 'char' || m.role === 'me') && !m.pending && (!m.kind || m.kind === 'sticker')) onLongPress(row.firstChild, () => openMsgMenu(id, m.id));
     if (i === lastMe && receipt) {
       const rc = document.createElement('div');
       rc.className = 'receipt';
@@ -618,15 +618,28 @@ function onSend() {
   if (!text.trim() || !CUR) return;
   input.value = '';
   autosize();
-  queueMsg(CUR, { id: uid(), role: 'me', text, ts: Date.now(), pending: true });
+  const lines = text.split('\n').map((x) => x.trim()).filter(Boolean);
+  const now = Date.now();
+  lines.forEach((t, i) => queueMsg(CUR, { id: uid(), role: 'me', text: t, ts: now + i, pending: true }));
 }
 function queueMsg(id, m) {
   const r = rt(id);
   r.outbox.push(m);
   if (r.failed && r.failed.stage !== 'send') r.failed = null;
   render(true);
+  scheduleFlush(id);
+}
+// 마지막으로 보내거나 글자를 친 뒤 몇 초 동안 가만히 있으면 그때 한꺼번에 넘긴다
+function batchDelay() { return 1200; }
+function scheduleFlush(id) {
+  const r = rt(id);
   clearTimeout(r.timer);
-  r.timer = setTimeout(() => flush(id), (Number(CFG.batchSeconds) || 3) * 1000);
+  r.timer = setTimeout(() => flush(id), batchDelay());
+}
+function onTyping() {
+  if (!CUR) return;
+  const r = rt(CUR);
+  if (r.outbox.length && !r.busy) scheduleFlush(CUR);
 }
 
 async function flush(id) {
@@ -1496,6 +1509,7 @@ function setupViewport() {
   const apply = () => {
     document.documentElement.style.setProperty('--app-h', (vv ? vv.height : window.innerHeight) + 'px');
     document.documentElement.style.setProperty('--app-top', (vv ? vv.offsetTop : 0) + 'px');
+    document.documentElement.classList.toggle('kb', !!vv && window.innerHeight - vv.height > 120);
     const box = $('#messages');
     if (box && document.activeElement === $('#input')) box.scrollTop = box.scrollHeight;
   };
@@ -1539,7 +1553,7 @@ function bindUI() {
   $('#stickerBtn').onclick = toggleStickerPanel;
 
   const input = $('#input');
-  input.addEventListener('input', autosize);
+  input.addEventListener('input', () => { autosize(); onTyping(); });
   input.addEventListener('focus', () => { $('#stickerPanel').hidden = true; });
   input.addEventListener('keydown', (e) => {
     const touch = matchMedia('(pointer: coarse)').matches;
