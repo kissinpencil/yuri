@@ -81,8 +81,34 @@ async function loadRoom(id) {
   const ids = new Set(ROOMS[id].messages.map((m) => m.id));
   rt(id).outbox = rt(id).outbox.filter((m) => !ids.has(m.id));
   scheduleLater(id);
+  scheduleFollow(id);
   markSeen(id);
   return ROOMS[id];
+}
+// 캐릭터가 "이따 전화할게요" 같은 약속을 했으면, 그 시각쯤 앱이 열려 있을 때 알아서 확인
+function scheduleFollow(id) {
+  const r = rt(id), p = roomOf(id).promise;
+  if (!p) { clearTimeout(r.followTimer); r.followFor = null; return; }
+  if (r.followFor === p.id) return;
+  clearTimeout(r.followTimer);
+  r.followFor = p.id;
+  const startAt = Math.max(Date.now() + 5000, p.at + 20000);
+  r.followTimer = setTimeout(async () => {
+    const until = Date.now() + 4 * 60000;
+    while (Date.now() < until && r.followFor === p.id) {
+      if (document.visibilityState === 'visible' && !r.busy) {
+        try {
+          const before = new Set(visibleMsgs(id).map((m) => m.id));
+          await loadRoom(id);
+          rerender(id, true);
+          await dripNew(id, before);
+          checkAllRinging();
+          if (!roomOf(id).promise || roomOf(id).promise.id !== p.id) break;
+        } catch (_) {}
+      }
+      await pause(6000);
+    }
+  }, startAt - Date.now());
 }
 // 앱을 보고 있는 동안 받은 답장은 "봤음"으로 적어둠 → 그 답장은 폰 알림을 안 보냄
 async function markSeen(id) {
