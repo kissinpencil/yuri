@@ -81,7 +81,28 @@ async function loadRoom(id) {
   const ids = new Set(ROOMS[id].messages.map((m) => m.id));
   rt(id).outbox = rt(id).outbox.filter((m) => !ids.has(m.id));
   scheduleLater(id);
+  markSeen(id);
   return ROOMS[id];
+}
+// 앱을 보고 있는 동안 받은 답장은 "봤음"으로 적어둠 → 그 답장은 폰 알림을 안 보냄
+async function markSeen(id) {
+  if (document.visibilityState !== 'visible') return;
+  const now = Date.now();
+  const fresh = roomOf(id).messages
+    .filter((m) => m.role === 'char' && !m.callId && m.ts <= now && now - m.ts < 5 * 60000)
+    .map((m) => m.id);
+  const r = rt(id);
+  r.seenMarked = r.seenMarked || new Set();
+  const add = fresh.filter((x) => !r.seenMarked.has(x));
+  if (!add.length) return;
+  add.forEach((x) => r.seenMarked.add(x));
+  try {
+    await updateFile('data/seen.json', (o) => {
+      o.rooms = o.rooms || {};
+      const list = (o.rooms[id] || []).filter((x) => !add.includes(x)).concat(add);
+      o.rooms[id] = list.slice(-40);
+    }, `seen: ${id}`, () => ({ rooms: {} }));
+  } catch (_) { add.forEach((x) => r.seenMarked.delete(x)); }
 }
 async function saveConfig(mutate, message) {
   const r = await updateFile(CONFIG_PATH, (obj) => { normalizeConfig(obj); return mutate(obj); }, message || 'config', defaultConfig);
@@ -411,6 +432,7 @@ function scheduleLater(id) {
     await pause(Math.max(0, at - Date.now()) + 150);
     r.waiting = false;
     rerender(id, true);
+    markSeen(id);
     await dripNew(id, before);
     scheduleLater(id);
   }, Math.max(0, at - Date.now() - lead));
@@ -1919,6 +1941,23 @@ async function enablePush() {
   }
 }
 
+async function testPush() {
+  const btn = $('#pushTestBtn');
+  btn.disabled = true; btn.textContent = '보내는 중… (30초쯤)';
+  try {
+    const run = await runJob('pushtest', '');
+    const f = await readFile('data/pushtest.json');
+    const r = f && f.obj;
+    if (!r) throw new Error(run.conclusion !== 'success' ? `작업 실패 (${run.conclusion}) · reply.py가 최신인지 확인하세요` : '결과를 못 읽었어요');
+    $('#pushState').textContent = `알림 켠 기기 ${r.subs}개 · ` + (r.log || []).join(' / ');
+    toast(r.log.some((l) => l.includes('보냄')) ? '보냈어요. 앱을 닫고 기다려보세요' : '못 보냈어요. 아래 내용 확인', 4000);
+  } catch (e) {
+    toast('알림 테스트 실패 · ' + e.message, 4000);
+  } finally {
+    btn.disabled = false; btn.textContent = '알림 테스트 보내기';
+  }
+}
+
 /* =========================================================
    입력칸 · 화면 높이
    ========================================================= */
@@ -2061,6 +2100,7 @@ function bindUI() {
     if (!m || Object.values(DEFAULT_MODELS).includes(m)) $('#setModel').value = DEFAULT_MODELS[p];
   });
   $('#pushBtn').onclick = enablePush;
+  $('#pushTestBtn').onclick = testPush;
   $('#openStickers').onclick = openStickers;
   $('#resetConnection').onclick = () => openSetup();
 
