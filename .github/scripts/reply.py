@@ -335,12 +335,16 @@ def vapid_auth(endpoint, pub, priv):
     return f"vapid t={signing}.{b64u(sig)}, k={pub}"
 
 
+PUSH_LOG = []
+
+
 def send_push(cfg, title, body, room, tag=None):
     """알림 보내기. 죽은 구독의 endpoint 목록을 돌려준다."""
     push = cfg.get("push") or {}
     pub, priv, subs = push.get("pub"), push.get("priv"), push.get("subs") or []
     if not (pub and priv and subs):
         print("알림 설정 없음")
+        PUSH_LOG.append("이 저장소에 알림 켠 기기가 없어요")
         return []
     payload = json.dumps({"title": title, "body": body, "room": room, "tag": tag or f"room-{room}"}, ensure_ascii=False).encode()
     dead = []
@@ -356,12 +360,16 @@ def send_push(cfg, title, body, room, tag=None):
             })
             with urllib.request.urlopen(req, timeout=20) as res:
                 print("알림 보냄", res.status)
+                PUSH_LOG.append(f"{urllib.parse.urlparse(s['endpoint']).netloc} → 보냄 ({res.status})")
         except urllib.error.HTTPError as e:
-            print("알림 실패", e.code, e.read()[:200])
+            why = e.read()[:200].decode("utf-8", "replace")
+            print("알림 실패", e.code, why)
+            PUSH_LOG.append(f"{urllib.parse.urlparse(s['endpoint']).netloc} → 실패 {e.code} {why}")
             if e.code in (404, 410):
                 dead.append(s["endpoint"])
         except Exception as e:
             print("알림 실패", e)
+            PUSH_LOG.append(f"실패 {e}")
     return dead
 
 
@@ -1116,11 +1124,12 @@ def run_chat(cfg, ch, stk, from_cron=False):
 
     commit_with_retry(apply, f"chat: {rid} 답장")
     print(f"답장 {len(new_msgs)}개 붙임")
-    if base > now_ms() + 30000:
-        set_output(wait=max(0, int((base - now_ms()) / 1000)), first=new_msgs[0]["id"])
     if from_cron:
-        first = next((m["text"] for m in new_msgs if not m.get("kind")), "이모티콘")
+        first = next((m["text"] for m in new_msgs if not m.get("kind")), "이모티콘을 보냈어요")
         drop_dead_subs(send_push(cfg, ch["name"], first, rid))
+    else:
+        # 알림은 따로 기다리는 작업이 보냄: 도착 시각 지나서 앱이 "봤음"을 안 적었으면 알림
+        set_output(wait=max(10, int((base - now_ms()) / 1000) + 15), first=new_msgs[0]["id"])
 
 
 # ---------------------------------------------------------------- 모드: 늦은 답장 알림
@@ -1138,6 +1147,10 @@ def run_notify(cfg, ch, first):
         return
     if any(m.get("role") == "char" and (m.get("ts") or 0) > now_ms() + 60000 for m in ms):
         print("아직 안 보낼 답장이 남아서 알림 안 보냄")
+        return
+    seen = read_enc("data/seen.json", {"rooms": {}})
+    if first in (seen.get("rooms") or {}).get(ch["id"], []):
+        print("앱에서 이미 봐서 알림 안 보냄")
         return
     m = ms[i]
     body = m.get("text") if not m.get("kind") else "이모티콘을 보냈어요"
@@ -1396,6 +1409,16 @@ def main():
 
     if a.mode == "stickers":
         run_stickers(cfg)
+        return
+    if a.mode == "pushtest":
+        subs = (cfg.get("push") or {}).get("subs") or []
+        dead = send_push(cfg, "알림 테스트", "알림이 잘 와요!", "")
+        result = {"at": now_ms(), "subs": len(subs), "log": PUSH_LOG}
+
+        def apply():
+            write_enc("data/pushtest.json", result)
+        commit_with_retry(apply, "알림 테스트")
+        drop_dead_subs(dead)
         return
     if a.mode == "proactive":
         expire_ringing(cfg)
