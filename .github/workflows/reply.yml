@@ -32,6 +32,8 @@ jobs:
     outputs:
       wait: ${{ steps.r.outputs.wait }}
       first: ${{ steps.r.outputs.first }}
+      follow_wait: ${{ steps.r.outputs.follow_wait }}
+      follow_id: ${{ steps.r.outputs.follow_id }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -80,3 +82,31 @@ jobs:
           ROOM: ${{ inputs.room }}
           FIRST: ${{ needs.reply.outputs.first }}
         run: python .github/scripts/reply.py notify --room "$ROOM" --first "$FIRST"
+
+  # "1분 뒤에 전화할게요" 같은 약속: 그 시각까지 기다렸다가 진짜로 함
+  followup:
+    needs: reply
+    if: needs.reply.outputs.follow_wait != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: pip install --quiet cryptography
+
+      - name: Keep promise
+        env:
+          AI_API_KEY: ${{ secrets.AI_API_KEY }}
+          VAULT_KEY: ${{ secrets.VAULT_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          WAIT: ${{ needs.reply.outputs.follow_wait }}
+          ROOM: ${{ inputs.room }}
+          PID: ${{ needs.reply.outputs.follow_id }}
+        run: python .github/scripts/reply.py followup --room "$ROOM" --first "$PID"
