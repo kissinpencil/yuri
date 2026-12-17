@@ -612,6 +612,41 @@ def delay_rules(ch, forced=None):
             "- 답텀이 길면 그 답장은 그만큼 시간이 지난 뒤에 보내는 것이다. 늦게 본 사람답게 쓰고, 필요하면 뭐 하느라 늦었는지 자연스럽게 드러낸다.")
 
 
+PROMISE_LINE = re.compile(r"\[\s*약속\s*[:：]\s*([^\]]*)\]")
+HITCH_CHANCE = 0.2  # 약속 시간에 갑자기 사정이 생길 확률
+
+
+def promise_rules(room):
+    s = ("\n- 지금 바로는 못 하고 조금 뒤에 하겠다고 말했으면 (전화할게요, 이따 연락할게요, 끝나고 보낼게요 등), "
+         "따로 한 줄에 [약속: 분 | 전화 또는 문자 | 무엇] 을 쓴다. 예: [약속: 2 | 전화 | 도서관 나가서 전화]. "
+         "분은 네가 말한 시간과 맞추고, 최대 " + str(MAX_DELAY) + ". 약속한 게 없으면 쓰지 않는다. 그 시간이 되면 너는 정말 그걸 한다.")
+    p = room.get("promise")
+    if p:
+        kind = "전화" if p.get("kind") == "call" else "문자"
+        left = max(0, round((p["at"] - now_ms()) / 60000))
+        s += (f"\n- 너는 아까 '{p.get('note') or kind}'({kind})를 약 {left}분 뒤에 하기로 약속해뒀고 아직 안 했다. "
+              "약속이 필요 없어졌으면 [약속: 취소], 시간을 바꾸면 새 [약속: ...] 을 쓴다.")
+    return s
+
+
+def pull_promise(text):
+    """(약속 dict 또는 None 또는 'cancel', 나머지 글)"""
+    m = PROMISE_LINE.search(text)
+    rest = PROMISE_LINE.sub("", text).strip()
+    if not m:
+        return None, rest
+    body = m.group(1).strip()
+    if "취소" in body:
+        return "cancel", rest
+    parts = [x.strip() for x in re.split(r"[|｜]", body)]
+    mm = re.search(r"\d+", parts[0] if parts else "")
+    if not mm:
+        return None, rest
+    kind = "call" if len(parts) > 1 and "전화" in parts[1] else "msg"
+    note = parts[2] if len(parts) > 2 else (parts[1] if len(parts) > 1 else "")
+    return {"mins": max(1, min(MAX_DELAY, int(mm.group()))), "kind": kind, "note": note[:60]}, rest
+
+
 DELAY_LINE = re.compile(r"\[\s*답텀\s*[:：]\s*(\d+)[^\]]*\]")
 
 
@@ -1023,6 +1058,7 @@ def run_chat(cfg, ch, stk, from_cron=False):
         forced = max(0, round((forced_at - now_ms()) / 60000))
     if not waking:
         rules += delay_rules(ch, forced)
+    rules += promise_rules(room)
     if waking:
         me = ch.get("myName") or "상대"
         rules += (f"\n- 너는 방금 자고 일어났다. 자는 동안 {me}가 보낸 문자들을 지금 처음 읽었다. "
@@ -1059,6 +1095,7 @@ def run_chat(cfg, ch, stk, from_cron=False):
         return
     reply = reply.replace("(읽씹)", "")
     delay, reply = pull_delay(reply)
+    promise, reply = pull_promise(reply)
     if waking:
         delay = 0
     elif forced is not None:
@@ -1089,7 +1126,7 @@ def run_chat(cfg, ch, stk, from_cron=False):
         turns = to_turns(context, ch, stk)
         turns[-1]["content"] += "\n(방금 쓴 답이 전에 했던 말과 똑같았다. 다른 말로 다시 답한다.)"
         try:
-            reply = pull_delay(call_ai(cfg, system, turns, 1024).replace("(읽씹)", ""))[1]
+            reply = pull_promise(pull_delay(call_ai(cfg, system, turns, 1024).replace("(읽씹)", ""))[1])[1]
         except Fail as e:
             die(str(e))
         items = drop_repeats(parse_reply(reply, ch, cfg, stk), room["messages"]) or parse_reply(reply, ch, cfg, stk)
@@ -1104,6 +1141,11 @@ def run_chat(cfg, ch, stk, from_cron=False):
                 it["replyTo"] = hit["id"]
     base = forced_at if forced_at and delay else now_ms() + delay * 60000
     new_msgs = [dict({"id": new_id("c"), "role": "char", "ts": base + i}, **it) for i, it in enumerate(items)]
+    new_promise = None
+    if isinstance(promise, dict):
+        new_promise = {"id": new_id("p"), "at": base + promise["mins"] * 60000, "kind": promise["kind"],
+                       "note": promise["note"], "made": base, "tries": 0}
+        print("약속:", new_promise)
 
     def apply():
         r = load_room(rid)
@@ -1118,11 +1160,17 @@ def run_chat(cfg, ch, stk, from_cron=False):
             if m["id"] not in ids:
                 r["messages"].append(m)
         r.pop("pendingWake", None)
+        if new_promise:
+            r["promise"] = new_promise
+        elif promise == "cancel":
+            r.pop("promise", None)
         if new_memory:
             r["memory"] = new_memory
         write_enc(room_path(rid), r)
 
     commit_with_retry(apply, f"chat: {rid} 답장")
+    if new_promise and not from_cron:
+        set_output(follow_wait=max(5, int((new_promise["at"] - now_ms()) / 1000)), follow_id=new_promise["id"])
     print(f"답장 {len(new_msgs)}개 붙임")
     if from_cron:
         first = next((m["text"] for m in new_msgs if not m.get("kind")), "이모티콘을 보냈어요")
@@ -1230,6 +1278,14 @@ def run_proactive(cfg, stk):
         if is_asleep(cfg, ch):
             continue
         room = load_room(ch["id"])
+        p = room.get("promise")
+        if p and now_ms() - p.get("at", 0) > 15 * 60000:
+            print(ch.get("name"), "밀린 약속 지키기")
+            try:
+                keep_promise(cfg, ch, stk, p["id"], allow_hitch=False)
+            except (Fail, SystemExit) as e:
+                print("실패:", e)
+            continue
         if room.get("pendingWake"):
             print(ch.get("name"), "일어나서 쌓인 문자 읽기")
             try:
@@ -1254,6 +1310,9 @@ def run_proactive(cfg, stk):
 def proactive_one(cfg, ch, stk, min_hours, chance):
     rid = ch["id"]
     room = load_room(rid)
+    if room.get("promise"):
+        print(ch["name"], "약속한 연락이 있어서 선톡 안 함")
+        return
     ring = room.get("ringing")
     if ring and now_ms() - ring.get("at", 0) < RING_MINUTES * 60000:
         print(ch["name"], "벨 울리는 중")
@@ -1331,6 +1390,116 @@ def proactive_one(cfg, ch, stk, min_hours, chance):
         first = next((m["text"] for m in new_msgs if not m.get("kind")), "이모티콘")
         dead = send_push(cfg, ch["name"], first, rid)
     drop_dead_subs(dead)
+
+
+def keep_promise(cfg, ch, stk, pid, allow_hitch=True):
+    rid = ch["id"]
+    room = load_room(rid)
+    p = room.get("promise")
+    if not p or p.get("id") != pid:
+        print("약속이 바뀌었거나 없어요")
+        return
+
+    def clear(extra=None):
+        def apply():
+            r = load_room(rid)
+            if (r.get("promise") or {}).get("id") == pid:
+                r.pop("promise", None)
+            if extra:
+                extra(r)
+            write_enc(room_path(rid), r)
+        return apply
+
+    msgs = room["messages"]
+    if p["kind"] == "call":
+        calls = [m for m in msgs if m.get("kind") == "call" and m.get("ts", 0) > p.get("made", 0)]
+        if calls or room.get("ringing"):
+            print("그사이 통화했어요")
+            commit_with_retry(clear(), f"promise: {rid} 끝")
+            return
+    if is_asleep(cfg, ch):
+        commit_with_retry(clear(), f"promise: {rid} 잠듦")
+        return
+
+    context, summary, new_memory = context_for(cfg, ch, room, stk)
+    me = ch.get("myName") or "상대"
+    kind = "전화" if p["kind"] == "call" else "문자"
+    what = p.get("note") or kind
+    turns = to_turns(context, ch, stk)
+    hitch = allow_hitch and p.get("tries", 0) == 0 and random.random() < HITCH_CHANCE
+    if hitch:
+        extra = chat_rules(cfg, stk, 2) + (
+            f"\n- 너는 {me}에게 지금 '{what}'({kind})를 하기로 했는데, 막 하려던 참에 갑자기 사정이 생겼다. "
+            "지금 상황과 네 생활에 맞는 구체적인 사정(누가 불러서, 급하게 해야 할 일이 생겨서, 교수님·친구·가족 등)을 정하고, "
+            "그걸 짧게 말하고 얼마나 늦어지는지 말한다. 약속을 잊은 게 아니라 지키려 했다는 게 보이게 한다.\n"
+            "- 마지막 줄에 [약속: 분 | " + kind + " | " + what + "] 를 쓴다 (분은 5~40).")
+        ask = f"({ch['name']}가 약속한 {kind}를 하려는데 사정이 생김)"
+        call_now = False
+    elif p["kind"] == "call":
+        extra = call_rules(ch, True, True) + f"\n- 아까 약속한 대로 지금 {me}에게 전화를 걸었다 ('{what}'). 약속한 전화라는 게 자연스럽게 드러나게 첫 마디를 한다."
+        ask = "(전화 연결됨)"
+        call_now = True
+    else:
+        extra = chat_rules(cfg, stk) + f"\n- 아까 약속한 대로 지금 {me}에게 문자를 보낸다 ('{what}'). 약속을 지키는 메시지다."
+        ask = f"({ch['name']}가 약속한 문자를 보낼 차례)"
+        call_now = False
+    if turns and turns[-1]["role"] == "user":
+        turns[-1]["content"] += "\n" + ask
+    else:
+        turns.append({"role": "user", "content": ask})
+    system = build_system(cfg, ch, summary, stk, extra)
+    reply = call_ai(cfg, system, turns, 600 if call_now else 1024)
+    reply = pull_delay(reply)[1]
+    newp, reply = pull_promise(reply)
+    items = [i for i in parse_reply(reply, ch, cfg, stk, allow_stickers=not call_now) if i.get("kind") != "react"]
+    for i in items:
+        i.pop("quote", None)
+    if not items:
+        die("AI가 빈 답을 줬어요")
+    base = now_ms()
+
+    if call_now:
+        cid = new_id("k")
+        ringing = {"callId": cid, "at": base, "lines": [it["text"] for it in items if "kind" not in it]}
+
+        def put(r):
+            r["ringing"] = ringing
+            if new_memory:
+                r["memory"] = new_memory
+        commit_with_retry(clear(put), f"call: {rid} 약속한 전화")
+        drop_dead_subs(send_push(cfg, ch["name"], "📞 전화가 왔어요", rid, tag=f"call-{cid}"))
+        return
+
+    new_msgs = [dict({"id": new_id("c"), "role": "char", "ts": base + i, "pro": True}, **it) for i, it in enumerate(items)]
+    later = None
+    if hitch:
+        mins = newp["mins"] if isinstance(newp, dict) else random.randint(10, 30)
+        later = dict(p, id=new_id("p"), at=base + min(mins, 60) * 60000, tries=1)
+
+    def put(r):
+        r["messages"].extend(new_msgs)
+        if later:
+            r["promise"] = later
+        if new_memory:
+            r["memory"] = new_memory
+    commit_with_retry(clear(put), f"chat: {rid} " + ("약속 미뤄짐" if hitch else "약속한 문자"))
+    first = next((m["text"] for m in new_msgs if not m.get("kind")), "이모티콘을 보냈어요")
+    drop_dead_subs(send_push(cfg, ch["name"], first, rid))
+    if later:
+        wait = int((later["at"] - now_ms()) / 1000)
+        print(f"사정 생김 → {wait // 60}분 뒤 다시")
+        time.sleep(max(0, wait))
+        sync()
+        keep_promise(cfg, ch, stk, later["id"], allow_hitch=False)
+
+
+def run_followup(cfg, ch, stk, pid):
+    wait = int(os.environ.get("WAIT") or 0)
+    if wait > 0:
+        print(f"약속 시간까지 {wait}초 기다려요")
+        time.sleep(wait)
+    sync()
+    keep_promise(cfg, ch, stk, pid)
 
 
 def expire_ringing(cfg):
@@ -1431,6 +1600,8 @@ def main():
         run_call(cfg, ch, stk)
     elif a.mode == "notify":
         run_notify(cfg, ch, a.first)
+    elif a.mode == "followup":
+        run_followup(cfg, ch, stk, a.first)
     else:
         run_chat(cfg, ch, stk)
 
