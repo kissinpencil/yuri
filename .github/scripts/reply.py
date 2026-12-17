@@ -463,7 +463,7 @@ def gap_text(ms):
         return f"{int(m)}분"
     h = m / 60
     if h < 48:
-        return f"{int(h)}시간"
+        return f"{round(h)}시간"
     return f"{int(h / 24)}일"
 
 
@@ -587,6 +587,41 @@ def chat_rules(cfg, stk, k=None):
     return s
 
 
+MAX_DELAY = 180  # 분
+
+
+def delay_rules(ch, forced=None):
+    if forced is not None:
+        return (f"\n- 너는 아직 바빠서 폰을 못 보고 있다. 약 {forced}분 뒤에 그동안 온 문자들을 한꺼번에 확인하고 이 답장을 보낸다. "
+                "그 시점에 보내는 답장답게 쓴다. [답텀] 줄은 쓰지 않는다.")
+    return ("\n- 답장 맨 첫 줄에 [답텀: 분]을 쓴다. 이 답장을 몇 분 뒤에 보낼지다. "
+            "지금 시각·요일·학기·날씨와 네 생활을 생각해서 네가 지금 뭘 하고 있을지 스스로 정하고 그에 맞게 고른다.\n"
+            "  · 한가하거나 폰을 보고 있으면 0~2.\n"
+            "  · 방금까지 몇 분 간격으로 대화가 이어지고 있었으면 웬만하면 0~2. 대화 중에 갑자기 사라지지 않는다.\n"
+            "  · 밥 먹는 중, 씻는 중, 이동 중, 누구랑 있는 중이면 5~40.\n"
+            "  · 강의·수업·연습·알바·시험처럼 폰을 못 보는 일 중이면 그게 끝날 때까지 (최대 " + str(MAX_DELAY) + ").\n"
+            "  · 바쁜 경우는 가끔만. 늘 늦게 답하지 않는다.\n"
+            "- 답텀이 길면 그 답장은 그만큼 시간이 지난 뒤에 보내는 것이다. 늦게 본 사람답게 쓰고, 필요하면 뭐 하느라 늦었는지 자연스럽게 드러낸다.")
+
+
+DELAY_LINE = re.compile(r"\[\s*답텀\s*[:：]\s*(\d+)[^\]]*\]")
+
+
+def pull_delay(text):
+    m = DELAY_LINE.search(text)
+    d = min(MAX_DELAY, int(m.group(1))) if m else 0
+    return d, DELAY_LINE.sub("", text).strip()
+
+
+def set_output(**kv):
+    out = os.environ.get("GITHUB_OUTPUT")
+    if not out:
+        return
+    with open(out, "a") as f:
+        for k, v in kv.items():
+            f.write(f"{k}={v}\n")
+
+
 def call_rules(ch, first, incoming, video=False):
     me = ch.get("myName") or "상대"
     kind = "영상통화" if video else "전화"
@@ -666,6 +701,9 @@ def to_turns(msgs, ch, stk):
             continue
         role = "assistant" if m.get("role") == "char" else "user"
         t = msg_text(m, by_id)
+        prev = msgs[i - 1] if i else None
+        if role == "user" and prev and m.get("ts") and prev.get("ts") and m["ts"] - prev["ts"] >= 20 * 60000:
+            t = f"({gap_text(m['ts'] - prev['ts'])} 뒤) " + t
         if role == "user" and m.get("replyTo"):
             q = next((x for x in msgs if x.get("id") == m["replyTo"]), None)
             if q:
@@ -912,6 +950,20 @@ def is_asleep(cfg, ch):
 def run_chat(cfg, ch, stk, from_cron=False):
     rid = ch["id"]
     room = load_room(rid)
+    # 바빠서 아직 안 보낸(시간이 미래인) 답장이 있으면: 그사이 새 문자가 왔을 때만 지우고 같은 시각에 다시 씀
+    cut = now_ms() + 5000
+    future = [m for m in room["messages"] if m.get("role") == "char" and not m.get("callId") and (m.get("ts") or 0) > cut]
+    forced_at = None
+    if future:
+        fids = {m["id"] for m in future}
+        last_f = max(i for i, m in enumerate(room["messages"]) if m.get("id") in fids)
+        if not any(m.get("role") == "me" for m in room["messages"][last_f + 1:]):
+            print("아직 안 보낸 답장이 있어요")
+            return
+        forced_at = min(m["ts"] for m in future)
+        room["messages"] = [m for m in room["messages"] if m.get("id") not in fids]
+    else:
+        fids = set()
     talk = [m for m in room["messages"] if not m.get("callId")]
     if not talk or talk[-1].get("role") == "char":
         print("답장할 메시지가 없어요")
@@ -950,6 +1002,19 @@ def run_chat(cfg, ch, stk, from_cron=False):
 
     context, summary, new_memory = context_for(cfg, ch, room, stk)
     rules = chat_rules(cfg, stk)
+    me_name = ch.get("myName") or "상대"
+    last_char = next((i for i in range(len(talk) - 1, -1, -1) if talk[i].get("role") == "char"), None)
+    if last_char is not None and last_char + 1 < len(talk):
+        lag = (talk[last_char + 1].get("ts") or 0) - (talk[last_char].get("ts") or 0)
+        if lag >= 30 * 60000:
+            rules += (f"\n- {me_name}는 네 마지막 답장 후 {gap_text(lag)} 만에 답했다. 이 시간 차를 네 성격대로 느끼고 반응한다"
+                      " (서운해하든, 신경 안 쓰든, 뭐 했냐고 묻든). 매번 꼭 말로 꺼낼 필요는 없다.")
+    rules += ("\n- (몇 분/시간 뒤) 표시는 그만큼 시간이 지나서 온 메시지다.")
+    forced = None
+    if forced_at:
+        forced = max(0, round((forced_at - now_ms()) / 60000))
+    if not waking:
+        rules += delay_rules(ch, forced)
     if waking:
         me = ch.get("myName") or "상대"
         rules += (f"\n- 너는 방금 자고 일어났다. 자는 동안 {me}가 보낸 문자들을 지금 처음 읽었다. "
@@ -985,6 +1050,12 @@ def run_chat(cfg, ch, stk, from_cron=False):
         print("읽씹")
         return
     reply = reply.replace("(읽씹)", "")
+    delay, reply = pull_delay(reply)
+    if waking:
+        delay = 0
+    elif forced is not None:
+        delay = forced
+    print("답텀:", delay, "분")
     parsed = parse_reply(reply, ch, cfg, stk)
     reacts = [i["react"] for i in parsed if i.get("kind") == "react"]
     parsed = [i for i in parsed if i.get("kind") != "react"]
@@ -1010,7 +1081,7 @@ def run_chat(cfg, ch, stk, from_cron=False):
         turns = to_turns(context, ch, stk)
         turns[-1]["content"] += "\n(방금 쓴 답이 전에 했던 말과 똑같았다. 다른 말로 다시 답한다.)"
         try:
-            reply = call_ai(cfg, system, turns, 1024).replace("(읽씹)", "")
+            reply = pull_delay(call_ai(cfg, system, turns, 1024).replace("(읽씹)", ""))[1]
         except Fail as e:
             die(str(e))
         items = drop_repeats(parse_reply(reply, ch, cfg, stk), room["messages"]) or parse_reply(reply, ch, cfg, stk)
@@ -1023,11 +1094,12 @@ def run_chat(cfg, ch, stk, from_cron=False):
             hit = next((m for m in reversed(room["messages"][-80:]) if not m.get("kind") and q in (m.get("text") or "")), None)
             if hit:
                 it["replyTo"] = hit["id"]
-    base = now_ms()
+    base = forced_at if forced_at and delay else now_ms() + delay * 60000
     new_msgs = [dict({"id": new_id("c"), "role": "char", "ts": base + i}, **it) for i, it in enumerate(items)]
 
     def apply():
         r = load_room(rid)
+        r["messages"] = [m for m in r["messages"] if m.get("id") not in fids]
         ids = {m.get("id") for m in r["messages"]}
         for m in r["messages"]:
             if m.get("id") in yt_updates:
@@ -1044,9 +1116,32 @@ def run_chat(cfg, ch, stk, from_cron=False):
 
     commit_with_retry(apply, f"chat: {rid} 답장")
     print(f"답장 {len(new_msgs)}개 붙임")
+    if base > now_ms() + 30000:
+        set_output(wait=max(0, int((base - now_ms()) / 1000)), first=new_msgs[0]["id"])
     if from_cron:
         first = next((m["text"] for m in new_msgs if not m.get("kind")), "이모티콘")
         drop_dead_subs(send_push(cfg, ch["name"], first, rid))
+
+
+# ---------------------------------------------------------------- 모드: 늦은 답장 알림
+def run_notify(cfg, ch, first):
+    wait = int(os.environ.get("WAIT") or 0)
+    if wait > 0:
+        print(f"{wait}초 기다려요")
+        time.sleep(wait)
+    sync()
+    room = load_room(ch["id"])
+    ms = room["messages"]
+    i = next((k for k, m in enumerate(ms) if m.get("id") == first), None)
+    if i is None:
+        print("그사이 답장이 바뀌어서 알림 안 보냄")
+        return
+    if any(m.get("role") == "char" and (m.get("ts") or 0) > now_ms() + 60000 for m in ms):
+        print("아직 안 보낼 답장이 남아서 알림 안 보냄")
+        return
+    m = ms[i]
+    body = m.get("text") if not m.get("kind") else "이모티콘을 보냈어요"
+    drop_dead_subs(send_push(cfg, ch["name"], body or "메시지", ch["id"]))
 
 
 # ---------------------------------------------------------------- 모드: 통화
@@ -1291,6 +1386,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("mode", nargs="?", default="proactive")
     ap.add_argument("--room", default="")
+    ap.add_argument("--first", default="")
     a = ap.parse_args()
     KEY = load_key()
     cfg = read_enc(CONFIG_PATH, None)
@@ -1310,6 +1406,8 @@ def main():
         die(f"친구 '{a.room}'를 찾을 수 없어요")
     if a.mode == "call":
         run_call(cfg, ch, stk)
+    elif a.mode == "notify":
+        run_notify(cfg, ch, a.first)
     else:
         run_chat(cfg, ch, stk)
 
