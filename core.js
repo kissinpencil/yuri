@@ -190,6 +190,12 @@ async function waitForRun(title, knownId) {
     } else {
       const r = await gh(rp(`/actions/runs/${runId}?t=${Date.now()}`));
       if (r.status === 'completed') return r;
+      // 늦은 답장 알림 작업은 몇 시간씩 기다리니까, 답장 작업만 끝나면 됨
+      try {
+        const j = await gh(rp(`/actions/runs/${runId}/jobs?t=${Date.now()}`));
+        const rep = (j.jobs || []).find((x) => x.name === 'reply');
+        if (rep && rep.status === 'completed') return { id: runId, status: 'completed', conclusion: rep.conclusion };
+      } catch (_) {}
     }
     if (Date.now() - start > 300000) throw new Error('답장이 너무 오래 걸려요');
   }

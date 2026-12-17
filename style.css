@@ -799,3 +799,9 @@ html[data-theme="dark"] {
 /* 키보드 떠 있을 땐 아래 안전 여백 빼고 바짝 */
 .kb .composer { padding-bottom: 6px !important; }
 .kb .sticker-panel { padding-bottom: 8px !important; }
+
+/* 키보드 열고 닫을 때 화면이 키보드랑 같은 속도로 부드럽게 */
+html, body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior: none; }
+.vv-ready #app { transition: height .34s cubic-bezier(.2,.85,.25,1); }
+.vv-ready .composer, .vv-ready .sticker-panel { transition: padding-bottom .34s cubic-bezier(.2,.85,.25,1); }
+.messages { overflow-anchor: none; }

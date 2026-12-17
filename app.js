@@ -80,6 +80,7 @@ async function loadRoom(id) {
   ROOMS[id] = r && r.obj && Array.isArray(r.obj.messages) ? r.obj : emptyRoom();
   const ids = new Set(ROOMS[id].messages.map((m) => m.id));
   rt(id).outbox = rt(id).outbox.filter((m) => !ids.has(m.id));
+  scheduleLater(id);
   return ROOMS[id];
 }
 async function saveConfig(mutate, message) {
@@ -391,9 +392,28 @@ function previewOf(m) {
   return m.text || '';
 }
 function visibleMsgs(id) {
-  const hold = rt(id).hold;
+  const hold = rt(id).hold, now = Date.now();
   return roomOf(id).messages.concat(rt(id).outbox)
-    .filter((m) => (!m.callId || m.kind === 'call') && !(hold && hold.has(m.id)));
+    .filter((m) => (!m.callId || m.kind === 'call') && !(hold && hold.has(m.id)) && !isLater(m, now));
+}
+// 바빠서 늦게 오는 답장 (보낼 시각이 아직 안 됨)
+function isLater(m, now) { return m.role === 'char' && !m.callId && m.ts > (now || Date.now()); }
+function scheduleLater(id) {
+  const r = rt(id);
+  clearTimeout(r.laterTimer);
+  const later = roomOf(id).messages.filter((m) => isLater(m));
+  if (!later.length) return;
+  const at = Math.min(...later.map((m) => m.ts));
+  const lead = 2500;  // 도착 조금 전부터 입력 중
+  r.laterTimer = setTimeout(async () => {
+    const before = new Set(visibleMsgs(id).map((m) => m.id));
+    if (CUR === id && !r.waiting) { r.waiting = true; rerender(id, true); }
+    await pause(Math.max(0, at - Date.now()) + 150);
+    r.waiting = false;
+    rerender(id, true);
+    await dripNew(id, before);
+    scheduleLater(id);
+  }, Math.max(0, at - Date.now() - lead));
 }
 // 새로 온 답장을 한 번에 다 보여주지 않고, 하나씩 입력 중 → 말풍선
 const pause = (ms) => new Promise((res) => setTimeout(res, ms));
@@ -404,7 +424,7 @@ function typingDelay(m) {
 }
 async function dripNew(id, before) {
   const r = rt(id);
-  const fresh = roomOf(id).messages.filter((m) => m.role === 'char' && !m.callId && !before.has(m.id));
+  const fresh = roomOf(id).messages.filter((m) => m.role === 'char' && !m.callId && !before.has(m.id) && !isLater(m));
   if (fresh.length < 2) return;
   r.hold = new Set(fresh.slice(1).map((m) => m.id));
   rerender(id, true);
@@ -1916,22 +1936,66 @@ function applyTheme() {
   for (const m of document.querySelectorAll('meta[name="theme-color"]')) m.setAttribute('content', dark ? '#000000' : '#ffffff');
 }
 function setupViewport() {
+  // 아이메시지처럼: 키보드가 올라오는 순간 화면 높이도 같은 속도로 줄이고, 내려갈 때도 같이 늘림.
+  // iOS가 화면을 통째로 위로 밀어 올리는 동작은 막는다.
   const vv = window.visualViewport;
-  const apply = () => {
-    document.documentElement.style.setProperty('--app-h', (vv ? vv.height : window.innerHeight) + 'px');
-    document.documentElement.style.setProperty('--app-top', (vv ? vv.offsetTop : 0) + 'px');
-    // 새 iOS에선 키보드가 떠도 창 높이가 같이 줄어서 높이 차이로는 못 알아챌 때가 있음 → 글 입력칸에 포커스 있으면 키보드 뜬 걸로
-    const ae = document.activeElement;
-    const typing = !!ae && (ae.tagName === 'TEXTAREA' || (ae.tagName === 'INPUT' && !/^(checkbox|radio|button|file|range|color)$/.test(ae.type)));
-    document.documentElement.classList.toggle('kb', typing || (!!vv && window.innerHeight - vv.height > 120));
-    const box = $('#messages');
-    if (box && document.activeElement === $('#input')) box.scrollTop = box.scrollHeight;
+  const root = document.documentElement;
+  const isText = (el) => !!el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !/^(checkbox|radio|button|file|range|color|submit)$/.test(el.type)));
+  let baseH = vv ? vv.height : window.innerHeight;
+  let kbH = Number(store.get('kbH') || 0);
+  let curH = -1;
+  const setH = (h) => {
+    h = Math.round(h);
+    if (h === curH) return;
+    curH = h;
+    root.style.setProperty('--app-h', h + 'px');
+    pinBottom();
   };
-  if (vv) { vv.addEventListener('resize', apply); vv.addEventListener('scroll', apply); }
-  window.addEventListener('resize', apply);
-  document.addEventListener('focusin', apply);
-  document.addEventListener('focusout', () => setTimeout(apply, 50));
-  apply();
+  const pinBottom = () => {
+    const box = $('#messages');
+    if (!box || !CUR) return;
+    if (box.scrollHeight - box.scrollTop - box.clientHeight > 160 && document.activeElement !== $('#input')) return;
+    const until = performance.now() + 420;
+    const step = () => { box.scrollTop = box.scrollHeight; if (performance.now() < until) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  };
+  const open = () => {
+    root.classList.add('kb');
+    if (kbH > 120) setH(baseH - kbH);   // 키보드 높이를 알면 키보드랑 동시에 줄어듦
+  };
+  const close = () => {
+    root.classList.remove('kb');
+    setH(baseH);
+  };
+  const fromViewport = () => {
+    if (!vv) { setH(window.innerHeight); return; }
+    if (vv.offsetTop > 0 && isText(document.activeElement)) window.scrollTo(0, 0);
+    root.style.setProperty('--app-top', vv.offsetTop + 'px');
+    const typing = isText(document.activeElement);
+    if (typing && baseH - vv.height > 120) {
+      kbH = baseH - vv.height;
+      store.set('kbH', String(Math.round(kbH)));
+      root.classList.add('kb');
+      setH(vv.height);
+    } else if (!typing) {
+      if (vv.height > baseH - 120 || vv.height > baseH) baseH = vv.height;
+      setH(vv.height);
+    }
+  };
+  if (vv) { vv.addEventListener('resize', fromViewport); vv.addEventListener('scroll', fromViewport); }
+  window.addEventListener('resize', fromViewport);
+  window.addEventListener('scroll', () => { if (window.scrollY) window.scrollTo(0, 0); });
+  document.addEventListener('focusin', (e) => { if (isText(e.target)) open(); });
+  document.addEventListener('focusout', (e) => { if (!isText(e.relatedTarget)) close(); });
+  // 입력칸을 눌러 열 때 iOS가 화면을 위로 밀어 올리지 않게
+  document.addEventListener('touchend', (e) => {
+    const el = e.target;
+    if (!isText(el) || document.activeElement === el || el.readOnly) return;
+    e.preventDefault();
+    el.focus({ preventScroll: true });
+  }, { passive: false });
+  setH(baseH);
+  requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add('vv-ready')));
 }
 
 /* =========================================================
