@@ -22,14 +22,16 @@ on:
 permissions:
   contents: write
 
-concurrency:
-  group: reply-${{ inputs.room || inputs.mode || 'cron' }}
-  cancel-in-progress: false
-
 jobs:
   reply:
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    concurrency:
+      group: reply-${{ inputs.room || inputs.mode || 'cron' }}
+      cancel-in-progress: false
+    outputs:
+      wait: ${{ steps.r.outputs.wait }}
+      first: ${{ steps.r.outputs.first }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,6 +45,7 @@ jobs:
         run: pip install --quiet cryptography
 
       - name: Reply
+        id: r
         env:
           AI_API_KEY: ${{ secrets.AI_API_KEY }}
           VAULT_KEY: ${{ secrets.VAULT_KEY }}
@@ -50,3 +53,30 @@ jobs:
           MODE: ${{ inputs.mode || 'proactive' }}
           ROOM: ${{ inputs.room }}
         run: python .github/scripts/reply.py "$MODE" --room "$ROOM"
+
+  # 바빠서 늦게 보내는 답장: 도착 시각까지 기다렸다가 폰 알림
+  notify:
+    needs: reply
+    if: needs.reply.outputs.wait != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: pip install --quiet cryptography
+
+      - name: Notify
+        env:
+          AI_API_KEY: ${{ secrets.AI_API_KEY }}
+          VAULT_KEY: ${{ secrets.VAULT_KEY }}
+          WAIT: ${{ needs.reply.outputs.wait }}
+          ROOM: ${{ inputs.room }}
+          FIRST: ${{ needs.reply.outputs.first }}
+        run: python .github/scripts/reply.py notify --room "$ROOM" --first "$FIRST"
