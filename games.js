@@ -7,8 +7,8 @@
 
 const Games = (() => {
   let cur = null;
-  const newState = (type) => (type === 'pool' ? Pool.newState() : Omok.newState());
-  function open(o) { close(); cur = (o.type === 'pool' ? Pool : Omok).mount(o); }
+  const newState = (type) => (type === 'pool' ? Pool.newState() : type === 'uno' ? Uno.newState() : Omok.newState());
+  function open(o) { close(); cur = (o.type === 'pool' ? Pool : o.type === 'uno' ? Uno : Omok).mount(o); }
   function close() { if (cur && cur.destroy) cur.destroy(); cur = null; }
 
   function fitCanvas(area, w, h) {
@@ -576,18 +576,231 @@ const Games = (() => {
     return { newState, mount };
   })();
 
+  /* =======================================================
+     우노 (2인)
+     ======================================================= */
+  const Uno = (() => {
+    const COLORS = ['R', 'Y', 'G', 'B'];
+    const HEX = { R: '#E5352B', Y: '#F2B705', G: '#2FA84F', B: '#1C6FE0', W: '#1A1A1A' };
+    const KO = { R: '빨강', Y: '노랑', G: '초록', B: '파랑' };
+    const label = (v) => ({ S: '⦸', R: '⇄', '+2': '+2', W: '', '+4': '+4' }[v] ?? v);
+
+    function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; }
+    function newDeck() {
+      const d = [];
+      let n = 0;
+      for (const c of COLORS) {
+        d.push({ c, v: '0', id: n++ });
+        for (const v of ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'S', 'R', '+2']) { d.push({ c, v, id: n++ }); d.push({ c, v, id: n++ }); }
+      }
+      for (let i = 0; i < 4; i++) { d.push({ c: 'W', v: 'W', id: n++ }); d.push({ c: 'W', v: '+4', id: n++ }); }
+      return shuffle(d);
+    }
+    function newState() {
+      const deck = newDeck();
+      const hands = { 1: deck.splice(0, 7), 2: deck.splice(0, 7) };
+      let first = deck.findIndex((x) => x.c !== 'W' && /^\d$/.test(x.v));
+      const top = deck.splice(first, 1)[0];
+      return { deck, discard: [top], hands, turn: 1, color: top.c, winner: 0, drew: false, msg: '' };
+    }
+    const top = (st) => st.discard[st.discard.length - 1];
+    const playable = (st, card) => card.c === 'W' || card.c === st.color || card.v === top(st).v;
+    function draw(st, p, n) {
+      for (let i = 0; i < n; i++) {
+        if (!st.deck.length) {
+          const t = st.discard.pop();
+          st.deck = shuffle(st.discard);
+          st.discard = [t];
+          if (!st.deck.length) break;
+        }
+        st.hands[p].push(st.deck.pop());
+      }
+    }
+    // 카드를 낸다. 같은 사람이 한 번 더 하면 true
+    function play(st, p, idx, color) {
+      const o = p === 1 ? 2 : 1;
+      const card = st.hands[p].splice(idx, 1)[0];
+      st.discard.push(card);
+      st.color = card.c === 'W' ? color : card.c;
+      st.drew = false;
+      if (!st.hands[p].length) { st.winner = p; return false; }
+      if (card.v === '+2') { draw(st, o, 2); return true; }
+      if (card.v === '+4') { draw(st, o, 4); return true; }
+      if (card.v === 'S' || card.v === 'R') return true;
+      return false;
+    }
+    function bestColor(hand) {
+      const cnt = { R: 0, Y: 0, G: 0, B: 0 };
+      for (const c of hand) if (c.c !== 'W') cnt[c.c]++;
+      return COLORS.slice().sort((a, b) => cnt[b] - cnt[a])[0];
+    }
+    function aiChoose(st) {
+      const hand = st.hands[2];
+      const opts = hand.map((c, i) => ({ c, i })).filter((x) => playable(st, x.c));
+      if (!opts.length) return -1;
+      const foeLow = st.hands[1].length <= 2;
+      const score = ({ c }) => {
+        if (c.c === 'W') return c.v === '+4' ? (foeLow ? 9 : 1) : (foeLow ? 4 : 2);
+        if (['+2', 'S', 'R'].includes(c.v)) return foeLow ? 8 : 5;
+        return 6 + (c.c === st.color ? 1 : 0);
+      };
+      opts.sort((a, b) => score(b) - score(a) + (Math.random() - 0.5) * 0.4);
+      return opts[0].i;
+    }
+
+    function cardEl(card, opts) {
+      const d = document.createElement(opts && opts.button ? 'button' : 'div');
+      if (opts && opts.button) d.type = 'button';
+      d.className = 'uno-card' + (card.c === 'W' ? ' wild' : '') + (opts && opts.dim ? ' dim' : '');
+      d.style.setProperty('--c', HEX[card.c]);
+      const l = label(card.v);
+      d.innerHTML = `<i class="corner">${l}</i><span class="oval">${l || '<b class="w4"></b>'}</span><i class="corner br">${l}</i>`;
+      return d;
+    }
+
+    function mount(o) {
+      const st = o.state;
+      let dead = false, busy = false;
+      o.area.innerHTML = '';
+      o.controls.innerHTML = '';
+      const wrap = document.createElement('div');
+      wrap.className = 'uno';
+      wrap.innerHTML = '<div class="uno-foe"></div><div class="uno-mid"><button type="button" class="uno-deck"><span>뽑기</span></button><div class="uno-pile"></div><div class="uno-color"></div></div><div class="uno-hand"></div>';
+      o.area.appendChild(wrap);
+      const foe = wrap.querySelector('.uno-foe'), pile = wrap.querySelector('.uno-pile'), hand = wrap.querySelector('.uno-hand'), deckBtn = wrap.querySelector('.uno-deck'), colorEl = wrap.querySelector('.uno-color');
+      const passBtn = document.createElement('button');
+      passBtn.type = 'button';
+      passBtn.className = 'btn uno-pass';
+      passBtn.textContent = '패스';
+      o.controls.className = 'game-controls uno-ctl';
+      o.controls.appendChild(passBtn);
+
+      function status() {
+        if (st.winner) o.status.textContent = st.winner === 1 ? `${o.myName} 승리!` : `${o.charName} 승리`;
+        else if (st.turn === 2) o.status.textContent = `${o.charName} 차례…` + (st.msg ? `\n${st.msg}` : '');
+        else o.status.textContent = (st.msg ? st.msg + '\n' : '') + (st.drew ? '뽑은 카드를 내거나 패스해요' : '낼 카드를 눌러요. 없으면 뽑기');
+      }
+      function draw_() {
+        foe.innerHTML = '';
+        st.hands[2].forEach(() => { const b = document.createElement('div'); b.className = 'uno-back'; foe.appendChild(b); });
+        if (st.hands[2].length === 1) { const u = document.createElement('em'); u.className = 'uno-call'; u.textContent = '우노!'; foe.appendChild(u); }
+        pile.innerHTML = '';
+        pile.appendChild(cardEl(top(st)));
+        colorEl.style.background = HEX[st.color];
+        colorEl.title = KO[st.color];
+        hand.innerHTML = '';
+        const mine = st.turn === 1 && !st.winner && !o.done && !busy;
+        st.hands[1].forEach((c, i) => {
+          const ok = mine && playable(st, c) && (!st.drew || i === st.hands[1].length - 1);
+          const el = cardEl(c, { button: true, dim: mine && !ok });
+          el.onclick = () => { if (ok) mePlay(i); };
+          hand.appendChild(el);
+        });
+        deckBtn.disabled = !mine || st.drew;
+        passBtn.hidden = !(mine && st.drew);
+        status();
+      }
+      function pickColor() {
+        return new Promise((res) => {
+          const pk = document.createElement('div');
+          pk.className = 'uno-picker';
+          pk.innerHTML = '<p>색을 골라요</p>';
+          const row = document.createElement('div');
+          for (const c of COLORS) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.style.background = HEX[c];
+            b.onclick = () => { pk.remove(); res(c); };
+            row.appendChild(b);
+          }
+          pk.appendChild(row);
+          wrap.appendChild(pk);
+        });
+      }
+      async function mePlay(i) {
+        if (busy) return;
+        const card = st.hands[1][i];
+        let color = null;
+        if (card.c === 'W') { busy = true; draw_(); color = await pickColor(); busy = false; if (dead) return; }
+        st.msg = '';
+        const again = play(st, 1, i, color);
+        afterMove(1, again);
+      }
+      function afterMove(p, again) {
+        if (st.winner) { draw_(); o.onEnd(st.winner === 1 ? 'me' : 'char', st); return; }
+        if (!again) st.turn = p === 1 ? 2 : 1;
+        else if (p === 1) st.msg = '한 번 더!';
+        draw_();
+        if (st.turn === 2) { o.onSave(st); aiTurn(); }
+        else if (!again) o.onSave(st);
+      }
+      function aiTurn() {
+        if (dead || st.winner) return;
+        busy = true;
+        setTimeout(() => {
+          if (dead) return;
+          let i = aiChoose(st);
+          if (i < 0) {
+            draw(st, 2, 1);
+            const last = st.hands[2].length - 1;
+            if (playable(st, st.hands[2][last])) i = last;
+            else { st.msg = `${o.charName}가 한 장 뽑았어요`; busy = false; st.turn = 1; draw_(); o.onSave(st); return; }
+          }
+          const card = st.hands[2][i];
+          const again = play(st, 2, i, card.c === 'W' ? bestColor(st.hands[2].filter((_, k) => k !== i)) : null);
+          st.msg = card.c === 'W' ? `${o.charName}가 ${KO[st.color]}으로 바꿨어요` : '';
+          busy = false;
+          if (st.winner) { draw_(); o.onEnd('char', st); return; }
+          if (again) { draw_(); aiTurn(); return; }
+          st.turn = 1;
+          draw_();
+          o.onSave(st);
+        }, 900 + Math.random() * 600);
+      }
+      deckBtn.onclick = () => {
+        if (st.turn !== 1 || st.drew || busy || st.winner) return;
+        draw(st, 1, 1);
+        st.msg = '';
+        const c = st.hands[1][st.hands[1].length - 1];
+        if (playable(st, c)) { st.drew = true; draw_(); }
+        else { st.turn = 2; draw_(); o.onSave(st); aiTurn(); }
+      };
+      passBtn.onclick = () => { if (!st.drew) return; st.drew = false; st.turn = 2; draw_(); o.onSave(st); aiTurn(); };
+
+      draw_();
+      if (st.turn === 2 && !st.winner && !o.done) aiTurn();
+      return { destroy() { dead = true; } };
+    }
+    return { newState, mount, HEX };
+  })();
+
   /* ---------- 채팅에 뜨는 게임 카드 그림 ---------- */
   const thumbCache = new Map();
   function thumb(type, st, key) {
     const sig = key + ':' + (type === 'pool'
       ? (st.shots || 0) + ':' + st.balls.filter((b) => b.in).length + ':' + (st.winner || 0)
+      : type === 'uno' ? st.discard.length + ':' + (st.winner || 0)
       : st.moves.length + ':' + (st.winner || 0));
     if (thumbCache.has(sig)) return thumbCache.get(sig);
     const W = 336, H = 184;
     const cv = document.createElement('canvas');
     cv.width = W; cv.height = H;
     const x = cv.getContext('2d');
-    if (type === 'pool') {
+    if (type === 'uno') {
+      x.fillStyle = '#B3261E'; x.fillRect(0, 0, W, H);
+      const t = st.discard[st.discard.length - 1];
+      const cards = [{ c: 'B', r: -0.32, dx: -70 }, { c: 'G', r: -0.12, dx: -24 }, { c: 'Y', r: 0.1, dx: 22 }, { c: t ? t.c : 'R', r: 0.3, dx: 68, v: t ? t.v : '7' }];
+      for (const k of cards) {
+        x.save();
+        x.translate(W / 2 + k.dx, H / 2 + 6);
+        x.rotate(k.r);
+        x.fillStyle = '#fff'; x.beginPath(); x.roundRect(-38, -56, 76, 112, 10); x.fill();
+        x.fillStyle = Uno.HEX[k.c] || '#E5352B'; x.beginPath(); x.roundRect(-33, -51, 66, 102, 7); x.fill();
+        x.fillStyle = '#fff'; x.beginPath(); x.ellipse(0, 0, 26, 40, 0.5, 0, Math.PI * 2); x.fill();
+        if (k.v) { x.fillStyle = Uno.HEX[k.c] || '#E5352B'; x.font = 'bold 34px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(k.v === 'W' ? '★' : k.v, 0, 2); }
+        x.restore();
+      }
+    } else if (type === 'pool') {
       x.fillStyle = '#5B3A26'; x.fillRect(0, 0, W, H);
       x.fillStyle = '#3E7A55'; x.fillRect(12, 12, W - 24, H - 24);
       const s = (H - 24) / 500, ox = 12, oy = 12;   // 당구대를 눕혀서 그린다
