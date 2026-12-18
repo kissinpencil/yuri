@@ -772,7 +772,7 @@ function render(forceBottom) {
       b.className = 'bubble call-bubble' + (m.status === 'missed' ? ' missed' : '');
       b.innerHTML = (m.video ? VIDEO_SVG : PHONE_SVG) + '<span></span>';
       b.querySelector('span').textContent = callLabel(m);
-      b.onclick = () => (m.status === 'live' && CALL && CALL.callId === m.callId) ? showCallScreen() : openTranscript(id, m.callId);
+      b.onclick = () => { if (justLongPressed(main)) return; (m.status === 'live' && CALL && CALL.callId === m.callId) ? showCallScreen() : openTranscript(id, m.callId); };
       row.appendChild(b);
     } else if (m.kind === 'game') {
       const g = roomOf(id).games[m.gid];
@@ -811,6 +811,8 @@ function render(forceBottom) {
     if ((m.role === 'char' || m.role === 'me') && !m.pending && (!m.kind || m.kind === 'sticker')) {
       onLongPress(main, () => openMsgMenu(id, m.id));
       onSwipeReply(row, () => startReply(id, m.id));
+    } else if (m.kind === 'call' && m.status !== 'live') {
+      onLongPress(main, () => openCallMenu(id, m.id));
     }
     seenNow.add(m.id);
     if (seen && !seen.has(m.id)) { row.classList.add('pop'); popped = true; }
@@ -873,6 +875,48 @@ function onLongPress(el, fn) {
   el.addEventListener('contextmenu', (e) => { e.preventDefault(); cancel(); fn(); });
 }
 const justLongPressed = (el) => !!el._lp && Date.now() - el._lp < 800;
+// 통화 기록(취소·부재중·거절·통화) 지우기 — 그 통화 안에서 한 말도 같이 지움
+function openCallMenu(id, mid) {
+  const s = openSheet();
+  const g = document.createElement('div');
+  g.className = 'group action-group';
+  const del = document.createElement('button');
+  del.type = 'button';
+  del.className = 'cell link center-cell danger';
+  del.textContent = '삭제';
+  del.onclick = () => deleteCall(id, mid);
+  g.appendChild(del);
+  s.appendChild(g);
+  const c = document.createElement('div');
+  c.className = 'group action-group';
+  const cb = document.createElement('button');
+  cb.type = 'button';
+  cb.className = 'cell link center-cell bold';
+  cb.textContent = '취소';
+  cb.onclick = closeSheet;
+  c.appendChild(cb);
+  s.appendChild(c);
+}
+async function deleteCall(id, mid) {
+  closeSheet();
+  const room = roomOf(id);
+  const rec = room.messages.find((x) => x.id === mid);
+  if (!rec) return;
+  const cid = rec.callId;
+  const gone = (x) => x.id === mid || (cid && x.callId === cid);
+  room.messages = room.messages.filter((x) => !gone(x));
+  if (CUR === id) render();
+  try {
+    await saveRoom(id, (o) => {
+      const x = o.messages.find((y) => y.id === mid);
+      if (!x) return false;
+      const talked = o.messages.some((y) => cid && y.callId === cid && y.kind !== 'call');
+      o.messages = o.messages.filter((y) => !(y.id === mid || (cid && y.callId === cid)));
+      if (talked) markDirty(o, x.ts);
+    }, 'chat: 통화 기록 삭제');
+    if (CUR === id) render();
+  } catch (e) { toast('지우지 못했어요 · ' + e.message); }
+}
 function openMsgMenu(id, mid) {
   const m = roomOf(id).messages.find((x) => x.id === mid);
   if (!m) return;

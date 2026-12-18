@@ -819,3 +819,9 @@ html, body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior: n
 .vv-ready .call-bottom { transition: padding-bottom .34s cubic-bezier(.2,.85,.25,1); }
 /* 통화 화면 위에서도 수정·삭제 창이 보이게 */
 .sheet-wrap { z-index: 60; }
+
+/* 꾹 눌러도 글자 선택·확대 메뉴 안 뜨게 */
+.bubble, .bubble *, .cl, .cl *, .tline, .tline *, .room-row, .room-row *, .pin-tile, .pin-tile *,
+.sheet .cell, .center-cell, .react-pick, .call-bubble, .game-card {
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+}
