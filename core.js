@@ -164,20 +164,27 @@ async function commitFiles(files, message) {
 /* ---------- 답장 작업 실행 ---------- */
 const WORKFLOW = 'reply.yml';
 
-async function runJob(mode, room) {
+async function runJob(mode, room, until) {
   const rid = uid();
   await gh(rp(`/actions/workflows/${WORKFLOW}/dispatches`), {
     method: 'POST',
     body: { ref: G.branch, inputs: { mode, room: room || '', request_id: rid } }
   });
-  return waitForRun(`${mode} ${rid}`);
+  return waitForRun(`${mode} ${rid}`, null, until);
 }
 
-async function waitForRun(title, knownId) {
+// until: 방 파일을 직접 보고 답이 왔는지 확인 (작업이 기억 정리까지 끝내길 안 기다림)
+async function waitForRun(title, knownId, until) {
   const start = Date.now();
   let runId = knownId || null;
+  let n = 0;
   while (true) {
-    await sleep(3000);
+    await sleep(until ? 1800 : 3000);
+    n++;
+    if (until) {
+      try { if (await until()) return { id: runId, status: 'completed', conclusion: 'success', early: true }; } catch (_) {}
+      if (n % 3 && runId) continue;
+    }
     if (!runId) {
       const d = await gh(rp(`/actions/workflows/${WORKFLOW}/runs?event=workflow_dispatch&per_page=15&t=${Date.now()}`));
       const r = (d.workflow_runs || []).find((x) => x.display_title === title);

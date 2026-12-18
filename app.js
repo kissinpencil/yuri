@@ -977,11 +977,33 @@ function onSwipeReply(row, fn) {
   row.addEventListener('touchcancel', end);
 }
 
-function editMsg(id, mid) {
+// 고치거나 지운 날짜는 기억 요약을 다시 만들게 표시
+function dayKeyOf(ts) {
+  const p = new Intl.DateTimeFormat('en-CA', { timeZone: (CFG && CFG.timezone) || 'Asia/Seoul', year: '2-digit', month: '2-digit', day: '2-digit' })
+    .formatToParts(new Date(ts)).reduce((o, x) => (o[x.type] = x.value, o), {});
+  return `${p.year}.${p.month}.${p.day}`;
+}
+function markDirty(o, ts) {
+  o.memory = o.memory || {};
+  const d = dayKeyOf(ts);
+  const list = o.memory.dirty || [];
+  if (!list.includes(d)) list.push(d);
+  o.memory.dirty = list;
+}
+function splitEdit(m, text) {
+  const lines = text.split('\n').map((x) => x.trim()).filter(Boolean);
+  const extra = lines.slice(1).map((t, i) => {
+    const x = { id: uid(), role: m.role, text: t, ts: m.ts + i + 1, edited: true };
+    if (m.callId) x.callId = m.callId;
+    return x;
+  });
+  return { first: lines[0], extra };
+}
+function editMsg(id, mid, after) {
   const m = roomOf(id).messages.find((x) => x.id === mid);
   if (!m) return;
   const s = openSheet();
-  s.innerHTML = '<div class="sheet-title">문자 수정</div>';
+  s.innerHTML = `<div class="sheet-title">${m.callId ? '통화 내용 수정' : '문자 수정'}</div>`;
   const g = document.createElement('div');
   g.className = 'group';
   const ta = document.createElement('textarea');
@@ -994,28 +1016,44 @@ function editMsg(id, mid) {
   b.type = 'button';
   b.className = 'big-btn';
   b.textContent = '저장';
+  const redraw = () => { if (CUR === id) render(); if (after) after(); };
   b.onclick = async () => {
     const text = ta.value.trim();
     if (!text) return;
-    m.text = text;
+    const { first, extra } = splitEdit(m, text);
+    const room = roomOf(id);
+    m.text = first; m.edited = true;
+    room.messages.splice(room.messages.indexOf(m) + 1, 0, ...extra);
     closeSheet();
-    render();
+    redraw();
     try {
-      await saveRoom(id, (o) => { const x = o.messages.find((y) => y.id === mid); if (!x) return false; x.text = text; x.edited = true; }, 'chat: 문자 수정');
-      render();
+      await saveRoom(id, (o) => {
+        const k = o.messages.findIndex((y) => y.id === mid);
+        if (k < 0) return false;
+        o.messages[k].text = first; o.messages[k].edited = true;
+        o.messages.splice(k + 1, 0, ...extra);
+        markDirty(o, o.messages[k].ts);
+      }, 'chat: 문자 수정');
+      redraw();
     } catch (e) { toast('저장하지 못했어요 · ' + e.message); }
   };
   s.appendChild(b);
   setTimeout(() => ta.focus(), 50);
 }
-async function deleteMsg(id, mid) {
+async function deleteMsg(id, mid, after) {
   closeSheet();
   const room = roomOf(id);
   room.messages = room.messages.filter((x) => x.id !== mid);
-  render();
+  const redraw = () => { if (CUR === id) render(); if (after) after(); };
+  redraw();
   try {
-    await saveRoom(id, (o) => { const n = o.messages.length; o.messages = o.messages.filter((y) => y.id !== mid); if (o.messages.length === n) return false; }, 'chat: 문자 삭제');
-    render();
+    await saveRoom(id, (o) => {
+      const x = o.messages.find((y) => y.id === mid);
+      if (!x) return false;
+      o.messages = o.messages.filter((y) => y.id !== mid);
+      markDirty(o, x.ts);
+    }, 'chat: 문자 삭제');
+    redraw();
   } catch (e) { toast('지우지 못했어요 · ' + e.message); }
 }
 
@@ -1094,10 +1132,19 @@ async function flush(id) {
   if (r.outbox.length && !r.failed) { clearTimeout(r.timer); r.timer = setTimeout(() => flush(id), 1500); }
 }
 
-function lastIsChar(id) {
-  const ms = roomOf(id).messages.filter((m) => !m.callId);
+function lastIsChar(id) { return answeredIn(roomOf(id)); }
+function answeredIn(room) {
+  const ms = room.messages.filter((m) => !m.callId);
   const last = ms[ms.length - 1];
-  return !!last && (last.role === 'char' || !!last.ignored || !!(last.react && last.react.char) || !!roomOf(id).pendingWake);
+  return !!last && (last.role === 'char' || !!last.ignored || !!(last.react && last.react.char) || !!room.pendingWake);
+}
+// 답이 방 파일에 올라왔는지 직접 확인
+function roomWatcher(id, test) {
+  return async () => {
+    const f = await readFile(roomPath(id));
+    if (!f || !f.obj || !Array.isArray(f.obj.messages) || !test(f.obj)) return false;
+    return true;
+  };
 }
 
 async function askReply(id) {
@@ -1107,7 +1154,7 @@ async function askReply(id) {
   const before = new Set(roomOf(id).messages.map((m) => m.id));
   let got = false;
   try {
-    const run = await runJob('chat', id);
+    const run = await runJob('chat', id, roomWatcher(id, answeredIn));
     await loadRoom(id);
     if (!lastIsChar(id)) {
       throw new Error(run.conclusion !== 'success'
@@ -1508,9 +1555,38 @@ function openTranscript(id, callId) {
   const rec = roomOf(id).messages.find((m) => m.kind === 'call' && m.callId === callId);
   for (const l of lines) {
     const d = lineEl(l, c, 'tline', rec && rec.video);
-    if (d) box.appendChild(d);
+    if (!d) continue;
+    onLongPress(d, () => openLineMenu(id, l.id, () => openTranscript(id, callId)));
+    box.appendChild(d);
   }
   s.appendChild(box);
+}
+function openLineMenu(id, mid, after) {
+  const m = roomOf(id).messages.find((x) => x.id === mid);
+  if (!m) return;
+  const s = openSheet();
+  const g = document.createElement('div');
+  g.className = 'group action-group';
+  const add = (label, fn, cls) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'cell link center-cell' + (cls ? ' ' + cls : '');
+    b.textContent = label;
+    b.onclick = fn;
+    g.appendChild(b);
+  };
+  add('수정', () => editMsg(id, mid, after));
+  add('삭제', () => deleteMsg(id, mid, after), 'danger');
+  s.appendChild(g);
+  const c = document.createElement('div');
+  c.className = 'group action-group';
+  const cb = document.createElement('button');
+  cb.type = 'button';
+  cb.className = 'cell link center-cell bold';
+  cb.textContent = '취소';
+  cb.onclick = after ? () => { closeSheet(); after(); } : closeSheet;
+  c.appendChild(cb);
+  s.appendChild(c);
 }
 
 // 통화 한 줄. 영상통화에서는 내 (괄호)는 숨기고, 캐릭터 (괄호)는 행동 묘사로 따로 보여준다
@@ -1587,7 +1663,9 @@ function renderCall() {
   const lines = callLines(CALL.roomId, CALL.callId).concat(CALL.outbox);
   for (const l of lines) {
     const d = lineEl(l, c, 'cl', CALL.video);
-    if (d) box.appendChild(d);
+    if (!d) continue;
+    if (!CALL.outbox.includes(l)) onLongPress(d, () => openLineMenu(CALL.roomId, l.id, renderCall));
+    box.appendChild(d);
   }
   if (CALL.waiting) {
     const d = document.createElement('div');
@@ -1612,7 +1690,12 @@ async function callReply() {
   call.waiting = true; call.failed = null;
   renderCall();
   try {
-    const run = await runJob('call', call.roomId);
+    const run = await runJob('call', call.roomId, roomWatcher(call.roomId, (o) => {
+      const rec = o.messages.find((m) => m.kind === 'call' && m.callId === call.callId);
+      if (rec && rec.status === 'noanswer') return true;
+      const ls = o.messages.filter((m) => m.callId === call.callId && m.kind !== 'call');
+      return ls.length > 0 && ls[ls.length - 1].role === 'char';
+    }));
     await loadRoom(call.roomId);
     const rec = roomOf(call.roomId).messages.find((m) => m.kind === 'call' && m.callId === call.callId);
     if (rec && rec.status === 'noanswer') {
@@ -1634,13 +1717,20 @@ async function callReply() {
     if (CALL === call) renderCall();
   }
 }
+function callAutosize() {
+  const t = $('#callText');
+  t.style.height = 'auto';
+  t.style.height = Math.min(t.scrollHeight, 96) + 'px';
+}
 function sendCallLine() {
   if (!CALL) return;
   const inp = $('#callText');
-  const text = inp.value.trim();
-  if (!text) return;
+  const lines = inp.value.split('\n').map((x) => x.trim()).filter(Boolean);
+  if (!lines.length) return;
   inp.value = '';
-  CALL.outbox.push({ id: uid(), role: 'me', text, ts: Date.now(), callId: CALL.callId });
+  callAutosize();
+  const now = Date.now();
+  lines.forEach((text, i) => CALL.outbox.push({ id: uid(), role: 'me', text, ts: now + i, callId: CALL.callId }));
   renderCall();
   clearTimeout(CALL.timer);
   CALL.timer = setTimeout(flushCall, 1500);
@@ -2138,8 +2228,11 @@ function bindUI() {
   // 전화
   $('#callEnd').onclick = endCall;
   $('#callMin').onclick = () => { $('#callScreen').hidden = true; if (CUR) render(); };
-  $('#callSend').onclick = sendCallLine;
-  $('#callText').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); sendCallLine(); } });
+  // 보내기 눌러도 키보드 안 내려가게
+  $('#callSend').addEventListener('mousedown', (e) => e.preventDefault());
+  $('#callSend').addEventListener('touchend', (e) => { e.preventDefault(); sendCallLine(); });
+  $('#callSend').addEventListener('click', sendCallLine);
+  $('#callText').addEventListener('input', callAutosize);
   $('#callMic').onclick = toggleMic;
   $('#inAccept').onclick = () => answerIncoming(true);
   $('#inDecline').onclick = () => answerIncoming(false);

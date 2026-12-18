@@ -805,3 +805,17 @@ html, body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior: n
 .vv-ready #app { transition: height .34s cubic-bezier(.2,.85,.25,1); }
 .vv-ready .composer, .vv-ready .sticker-panel { transition: padding-bottom .34s cubic-bezier(.2,.85,.25,1); }
 .messages { overflow-anchor: none; }
+
+/* 통화 입력칸: 여러 줄 */
+.call-input { align-items: flex-end; border-radius: 22px; }
+.call-input textarea {
+  flex: 1; min-width: 0; background: none; border: 0; outline: none; color: #fff; resize: none;
+  padding: 9px 4px; font: inherit; font-size: 14px; line-height: 1.35; max-height: 96px; height: 38px;
+}
+.call-input textarea::placeholder { color: rgba(255,255,255,.5); }
+/* 키보드 올라오면 끊기 버튼 숨기고 입력칸을 키보드에 바짝 */
+.kb #callEnd { display: none; }
+.kb .call-bottom { padding-bottom: 6px !important; gap: 0; }
+.vv-ready .call-bottom { transition: padding-bottom .34s cubic-bezier(.2,.85,.25,1); }
+/* 통화 화면 위에서도 수정·삭제 창이 보이게 */
+.sheet-wrap { z-index: 60; }
