@@ -787,7 +787,7 @@ function render(forceBottom) {
       b.querySelector('img').src = Games.thumb(m.game, g ? g.state : Games.newState(m.game), m.gid);
       b.querySelector('b').textContent = name;
       b.querySelector('small').textContent = status;
-      b.onclick = () => openGame(id, m.gid);
+      b.onclick = () => { if (justLongPressed(main)) return; openGame(id, m.gid); };
       row.appendChild(b);
     } else {
       const b = document.createElement('div');
@@ -812,7 +812,9 @@ function render(forceBottom) {
       onLongPress(main, () => openMsgMenu(id, m.id));
       onSwipeReply(row, () => startReply(id, m.id));
     } else if (m.kind === 'call' && m.status !== 'live') {
-      onLongPress(main, () => openCallMenu(id, m.id));
+      onLongPress(main, () => openDeleteMenu(() => deleteCall(id, m.id)));
+    } else if (m.kind === 'game') {
+      onLongPress(main, () => openDeleteMenu(() => deleteGame(id, m.id)));
     }
     seenNow.add(m.id);
     if (seen && !seen.has(m.id)) { row.classList.add('pop'); popped = true; }
@@ -876,7 +878,7 @@ function onLongPress(el, fn) {
 }
 const justLongPressed = (el) => !!el._lp && Date.now() - el._lp < 800;
 // 통화 기록(취소·부재중·거절·통화) 지우기 — 그 통화 안에서 한 말도 같이 지움
-function openCallMenu(id, mid) {
+function openDeleteMenu(onDelete) {
   const s = openSheet();
   const g = document.createElement('div');
   g.className = 'group action-group';
@@ -884,7 +886,7 @@ function openCallMenu(id, mid) {
   del.type = 'button';
   del.className = 'cell link center-cell danger';
   del.textContent = '삭제';
-  del.onclick = () => deleteCall(id, mid);
+  del.onclick = onDelete;
   g.appendChild(del);
   s.appendChild(g);
   const c = document.createElement('div');
@@ -896,6 +898,26 @@ function openCallMenu(id, mid) {
   cb.onclick = closeSheet;
   c.appendChild(cb);
   s.appendChild(c);
+}
+// 게임 카드 지우기 (끝난 게임이든 하던 게임이든)
+async function deleteGame(id, mid) {
+  closeSheet();
+  const room = roomOf(id);
+  const msg = room.messages.find((x) => x.id === mid);
+  if (!msg) return;
+  const gid = msg.gid;
+  room.messages = room.messages.filter((x) => x.id !== mid && !(gid && x.gid === gid));
+  if (gid) delete room.games[gid];
+  if (CUR === id) render();
+  try {
+    await saveRoom(id, (o) => {
+      if (!o.messages.some((y) => y.id === mid)) return false;
+      o.messages = o.messages.filter((y) => y.id !== mid && !(gid && y.gid === gid));
+      if (gid && o.games) delete o.games[gid];
+      markDirty(o, msg.ts);
+    }, 'game: 삭제');
+    if (CUR === id) render();
+  } catch (e) { toast('지우지 못했어요 · ' + e.message); }
 }
 async function deleteCall(id, mid) {
   closeSheet();
