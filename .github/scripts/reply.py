@@ -562,25 +562,35 @@ def build_system(cfg, ch, summary, stk, extra):
         world = (world + "\n" + sem) if world else sem
     parts.append(f"[상황]\n- 너는 {ch['name']}. 상대는 {me}.\n- 지금 시각: {now_text(cfg)}\n"
                  + (world + "\n" if world else "")
-                 + "- 날씨·날짜는 알고만 있고, 자연스러울 때만 말에 녹인다. 억지로 꺼내지 않는다.\n" + extra)
+                 + "- 날씨·날짜는 알고만 있고, 자연스러울 때만 말에 녹인다. 억지로 꺼내지 않는다.\n"
+                 + f"- 대화 속 말 앞의 [시:분]은 그 말을 보낸 시각이다 (네 말도, {me}의 말도). 네가 '10분 뒤'처럼 말했다면 네 말의 시각부터 지금 시각까지 몇 분 지났는지 정확히 계산한다. 답장에는 그 표시를 쓰지 않는다.\n"
+                 + extra)
     if summary and summary.strip():
         parts.append(summary.strip())
+    if _RECENT.get(ch["id"]):
+        parts.append("[최근 네가 한 말 — 같은 내용·표현 반복 금지]\n" + "\n".join("- " + x for x in _RECENT[ch["id"]]))
     return "\n\n".join(parts)
 
 
-def pick_count(cfg):
-    """이번 답장 말풍선 개수. 1~2개가 제일 많고 가끔 길게."""
-    n = int(cfg.get("maxBubbles") or 4)
-    k = random.choices([1, 2, 3, 4, 5], weights=[34, 36, 18, 8, 4])[0]
-    return max(1, min(k, n))
+_RECENT = {}  # 방별 최근 캐릭터 말 (반복 금지용)
+_TZ = {}
+
+
+def pick_count(cfg, call=False):
+    """이번 답장 말풍선(통화는 줄) 개수. 1개에서 최대 개수까지, 적은 쪽이 훨씬 자주."""
+    n = max(1, int(cfg.get("maxBubbles") or 4))
+    if call:
+        n = min(n, 3)
+    w = [0.55 ** i for i in range(n)]  # 1개 > 2개 > 3개 ...
+    return random.choices(range(1, n + 1), weights=w)[0]
 
 
 def chat_rules(cfg, stk, k=None):
-    n = int(cfg.get("maxBubbles") or 4)
     k = k or pick_count(cfg)
     s = (f"- 메신저로 문자를 주고받고 있다. 실제 문자처럼 쓴다. 말풍선 하나에 한 줄, 줄바꿈으로 나눈다.\n"
-         f"- 이번 답장은 {k}줄 정도가 자연스럽다. 상황에 따라 더 짧아도 되고, 최대 {n}줄을 넘기지 않는다. 줄 수를 채우려고 말을 늘리지 않는다.\n"
-         "- 네가 최근에 보낸 문장이나 표현을 그대로 다시 쓰지 않는다. 특히 바로 전 답장과 같은 말, 같은 말투 패턴을 반복하지 않는다.\n"
+         f"- 이번 답장은 {k}줄 이하로 쓴다. {k}줄을 넘기면 넘친 줄은 잘려서 안 보내진다. 1줄이면 충분할 땐 1줄만 쓴다. 줄 수를 채우려고 말을 늘리지 않는다.\n"
+         "- 이전 답장들이 몇 줄이었든 따라 하지 않는다. 매번 그때 할 말만큼만 쓴다.\n"
+         "- 네가 최근에 한 말(아래 [최근 네가 한 말])과 같은 내용·같은 표현·같은 문장 구조를 다시 쓰지 않는다. 이미 한 말은 다시 하지 않고 대화를 앞으로 진행한다.\n"
          "- 지문, 괄호 속 행동 묘사, 이름 표시 없이 보낼 메시지 내용만 쓴다.\n"
          "- (이모티콘: 이름)은 상대가 보낸 이모티콘이다. 유튜브 링크 아래 [영상 내용]은 상대가 보낸 영상을 네가 본 것이다.\n"
          "- 게임 결과나 통화 기록 같은 괄호 속 안내는 실제로 있었던 일이다.")
@@ -623,10 +633,21 @@ def promise_rules(room):
     p = room.get("promise")
     if p:
         kind = "전화" if p.get("kind") == "call" else "문자"
-        left = max(0, round((p["at"] - now_ms()) / 60000))
-        s += (f"\n- 너는 아까 '{p.get('note') or kind}'({kind})를 약 {left}분 뒤에 하기로 약속해뒀고 아직 안 했다. "
-              "약속이 필요 없어졌으면 [약속: 취소], 시간을 바꾸면 새 [약속: ...] 을 쓴다.")
+        tz = _TZ.get("tz")
+        at = datetime.fromtimestamp(p["at"] / 1000, tz) if tz else None
+        when = f"{at.hour:02d}:{at.minute:02d}" if at else ""
+        left = round((p["at"] - now_ms()) / 60000)
+        if left > 0:
+            s += (f"\n- 너는 아까 '{p.get('note') or kind}'({kind})를 {when}에 하기로 약속해뒀고 아직 안 했다 (지금부터 {left}분 뒤). "
+                  "그 시각이 되면 정말 한다. 약속이 필요 없어졌으면 [약속: 취소], 시간을 바꾸면 새 [약속: ...] 을 쓴다.")
+        else:
+            s += (f"\n- 너는 '{p.get('note') or kind}'({kind})를 {when}에 하기로 했는데 {-left}분 지났고 아직 못 했다. "
+                  "늦은 걸 인정한다. 시간이 안 지났다고 우기지 않는다.")
     return s
+
+
+SAID_LATER = re.compile(r"(\d+)\s*분\s*(?:뒤|후|있다가|이따|만)")
+SAID_CALL = re.compile(r"(?:걸게|걸께|걸겠|걸 ?테니|전화 ?할게|전화 ?할께|전화 ?하겠|전화 ?드릴|다시 걸)")
 
 
 def pull_promise(text):
@@ -634,6 +655,11 @@ def pull_promise(text):
     m = PROMISE_LINE.search(text)
     rest = PROMISE_LINE.sub("", text).strip()
     if not m:
+        # 태그를 빼먹었어도 "10분 뒤에 전화할게요"처럼 말했으면 약속으로 잡음
+        lm, cm = SAID_LATER.search(rest), SAID_CALL.search(rest)
+        if lm and cm and 1 <= int(lm.group(1)) <= MAX_DELAY:
+            print("말 속 약속을 잡음:", lm.group(0))
+            return {"mins": int(lm.group(1)), "kind": "call", "note": "말한 대로 전화"}, rest
         return None, rest
     body = m.group(1).strip()
     if "취소" in body:
@@ -665,7 +691,7 @@ def set_output(**kv):
             f.write(f"{k}={v}\n")
 
 
-def call_rules(ch, first, incoming, video=False):
+def call_rules(ch, first, incoming, video=False, k=3):
     me = ch.get("myName") or "상대"
     kind = "영상통화" if video else "전화"
     if incoming:
@@ -674,14 +700,15 @@ def call_rules(ch, first, incoming, video=False):
         who = f"{me}가 너에게 {kind}를 걸었다."
     if video:
         s = (f"- 지금 {me}와 영상통화 중이다. 서로 얼굴과 몸짓이 보인다. {who}\n"
-             "- 실제로 말하는 것처럼 짧게, 한 번에 1~3문장. 문장마다 줄바꿈.\n"
+             f"- 실제로 말하는 것처럼 짧게. 이번엔 {k}줄 이하 (넘친 줄은 잘림). 1줄이면 충분할 땐 1줄만. 문장마다 줄바꿈.\n"
              "- 화면에 보이는 네 표정·몸짓·행동은 괄호 안에 짧게 섞어 쓴다. 예: (웃으면서 머리를 쓸어넘김)\n"
              f"- {me}의 말 속 괄호는 화면으로 보이는 {me}의 표정·몸짓·행동이다. 말로 들은 게 아니라 눈으로 본 것으로 반응한다.\n"
              "- 이모티콘, 이름 표시는 쓰지 않는다.")
     else:
         s = (f"- 지금 {me}와 음성 전화 통화 중이다. {who}\n"
-             "- 실제로 말하는 것처럼 짧게, 한 번에 1~3문장. 문장마다 줄바꿈.\n"
+             f"- 실제로 말하는 것처럼 짧게. 이번엔 {k}줄 이하 (넘친 줄은 잘림). 1줄이면 충분할 땐 1줄만. 문장마다 줄바꿈.\n"
              "- 이모티콘, 지문, 괄호, 이름 표시 없이 입으로 하는 말만 쓴다.")
+    s += "\n- 네가 최근에 한 말(아래 [최근 네가 한 말])과 같은 내용·같은 표현을 다시 하지 않는다. 대화를 앞으로 진행한다."
     if first:
         s += "\n- 지금은 전화를 받은(건) 직후의 첫 마디다."
     return s
@@ -738,6 +765,8 @@ def to_turns(msgs, ch, stk):
         else:
             turns.append({"role": role, "content": text})
 
+    tz = _TZ.get("tz")
+    last_stamp = 0
     for i, m in enumerate(msgs):
         if m.get("kind") == "call":
             add("user", call_record_text(m, ch))
@@ -745,6 +774,12 @@ def to_turns(msgs, ch, stk):
         role = "assistant" if m.get("role") == "char" else "user"
         t = msg_text(m, by_id)
         prev = msgs[i - 1] if i else None
+        # 내 말이든 캐릭터 말이든, 말 덩어리가 바뀔 때마다 보낸 시각을 붙임 (자기가 언제 뭐라 했는지도 알게)
+        same = prev and prev.get("role") == m.get("role") and not prev.get("kind")
+        if tz and m.get("ts") and (not same or m["ts"] - last_stamp >= 3 * 60000):
+            d = datetime.fromtimestamp(m["ts"] / 1000, tz)
+            t = f"[{d.hour:02d}:{d.minute:02d}] " + t
+            last_stamp = m["ts"]
         if role == "user" and prev and m.get("ts") and prev.get("ts") and m["ts"] - prev["ts"] >= 20 * 60000:
             t = f"({gap_text(m['ts'] - prev['ts'])} 뒤) " + t
         if role == "user" and m.get("replyTo"):
@@ -790,7 +825,11 @@ def norm_react(e):
     return e if e in REACTIONS else None
 
 
-def parse_reply(text, ch, cfg, stk, allow_stickers=True):
+STAMP = re.compile(r"^\[\s*\d{1,2}\s*:\s*\d{2}\s*\]\s*")
+SPACE_FIX = re.compile(r"([가-힣][.!?])(?=[가-힣A-Za-z])")
+
+
+def parse_reply(text, ch, cfg, stk, allow_stickers=True, limit=None):
     names = {ch["name"]}
     if len(ch["name"]) == 3:
         names.add(ch["name"][1:])
@@ -804,6 +843,10 @@ def parse_reply(text, ch, cfg, stk, allow_stickers=True):
                     line = line[len(p):].strip()
         if not line:
             continue
+        line = STAMP.sub("", line).strip()  # AI가 따라 쓴 [09:41] 지우기
+        if not line:
+            continue
+        line = SPACE_FIX.sub(r"\1 ", line)  # "했어요.그럼" → "했어요. 그럼"
         rm = REACT_LINE.match(line)
         if rm:
             e = norm_react(rm.group(1))
@@ -827,34 +870,58 @@ def parse_reply(text, ch, cfg, stk, allow_stickers=True):
                 out.append({"kind": "sticker", "sid": s["id"], "text": f"(이모티콘: {s['name']})"})
             continue
         out.append({"text": line, "quote": quote} if quote else {"text": line})
-    n = int(cfg.get("maxBubbles") or 4)
-    texts = [i for i, o in enumerate(out) if "kind" not in o]
-    if len(texts) > n:
-        extra = texts[n - 1:]
-        out[extra[0]] = {"text": "\n".join(out[i]["text"] for i in extra)}
-        drop = set(extra[1:])
-        out = [o for i, o in enumerate(out) if i not in drop]
-    return out
+    n = limit or int(cfg.get("maxBubbles") or 4)
+    kept, cnt = [], 0
+    for o in out:
+        if o.get("kind") == "react":
+            kept.append(o)
+            continue
+        if cnt >= n:
+            print("개수 넘어서 뺌:", o.get("text"))
+            continue
+        cnt += 1
+        kept.append(o)
+    return kept
 
 
 def _norm(t):
     return re.sub(r"[\s.,!?~…·'\"ㅋㅎㅠㅜ]+", "", t or "")
 
 
-def drop_repeats(items, msgs, n=30):
-    """최근 캐릭터 말과 똑같은 말풍선은 뺀다."""
-    recent = {_norm(m.get("text")) for m in msgs[-n:] if m.get("role") == "char" and not m.get("kind")}
-    recent.discard("")
-    out, seen = [], set()
+def _grams(t):
+    return {t[i:i + 2] for i in range(len(t) - 1)}
+
+
+def _similar(a, b):
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    if min(len(a), len(b)) < 6:
+        return False
+    ga, gb = _grams(a), _grams(b)
+    return 2 * len(ga & gb) / (len(ga) + len(gb)) >= 0.72
+
+
+def recent_char_lines(msgs, n=60, k=15):
+    out = [m.get("text") for m in msgs[-n:] if m.get("role") == "char" and not m.get("kind") and m.get("text")]
+    return out[-k:]
+
+
+def drop_repeats(items, msgs, n=60):
+    """최근 캐릭터 말과 똑같거나 거의 같은 말풍선은 뺀다."""
+    recent = [_norm(m.get("text")) for m in msgs[-n:] if m.get("role") == "char" and not m.get("kind")]
+    recent = [x for x in recent if x]
+    out, seen = [], []
     for it in items:
         if "kind" in it:
             out.append(it)
             continue
         k = _norm(it["text"])
-        if k and (k in recent or k in seen):
+        if k and any(_similar(k, r) for r in recent + seen):
             print("반복이라 뺌:", it["text"])
             continue
-        seen.add(k)
+        seen.append(k)
         out.append(it)
     return out
 
@@ -912,7 +979,20 @@ def norm_memory(m):
         "long": m.get("long") or m.get("summary") or "",
         "days": dict(m.get("days") or {}),
         "today": dict(m.get("today") or {}),
+        "dirty": list(m.get("dirty") or []),
     }
+
+
+def fix_long(cfg, ch, old_long, changes):
+    """고치거나 지운 대화 때문에 바뀐 날짜 요약을 장기 기억에 반영"""
+    me = ch.get("myName") or "상대"
+    system = (f"너는 {ch['name']}의 장기 기억을 정리하는 도우미다. {me}가 지난 대화 일부를 고치거나 지워서 몇몇 날짜의 요약이 바뀌었다.\n"
+              "- 기존 장기 기억에서 그 날짜의 옛 요약에서 온 내용 중 새 요약에 없는 건 지우거나 새 요약에 맞게 고친다.\n"
+              "- 바뀐 날짜와 상관없는 항목은 그대로 둔다. 없는 내용은 절대 지어내지 않는다.\n"
+              "- 형식은 기존과 같다: 음슴체, 각 줄 '- '로 시작. 항목만 쓴다.")
+    body = "\n".join(f"[{d}]\n옛 요약: {old or '(없음)'}\n새 요약: {new or '(대화 전부 지워짐)'}" for d, old, new in changes)
+    user = f"[기존 장기 기억]\n{old_long or '(없음)'}\n\n[바뀐 날짜]\n{body}"
+    return call_ai(cfg, system, [{"role": "user", "content": user}], 1500).strip()
 
 
 def memory_text(mem, today):
@@ -928,9 +1008,23 @@ def memory_text(mem, today):
     return "\n\n".join(parts)
 
 
-def context_for(cfg, ch, room, stk):
+def context_for(cfg, ch, room, stk, summarize=True):
     """최근 메시지 몇 개만 보내고, 그 앞은 날짜별 요약·장기 기억으로 넘긴다.
-    돌려주는 값: (보낼 대화, 기억 글, 바뀐 기억 or None)"""
+    돌려주는 값: (보낼 대화, 기억 글, 바뀐 기억 or None)
+    summarize=False면 있는 기억만 쓰고 정리는 안 함 (답장을 빨리 보내고 나서 따로 정리)"""
+    msgs = room["messages"]
+    _RECENT[ch["id"]] = recent_char_lines(msgs)
+    recent_n = max(4, int(cfg.get("recentCount") or 20))
+    recent = msgs[-recent_n:]
+    today = day_key(cfg, now_ms())
+    if not summarize:
+        return recent, memory_text(norm_memory(room.get("memory")), today), None
+    mem = update_memory(cfg, ch, room, stk)
+    return recent, memory_text(mem or norm_memory(room.get("memory")), today), mem
+
+
+def update_memory(cfg, ch, room, stk):
+    """날짜별 요약·장기 기억·오늘 앞부분 정리. 바뀐 게 있으면 새 기억, 없으면 None"""
     msgs = room["messages"]
     mem = norm_memory(room.get("memory"))
     changed = mem != (room.get("memory") or {})
@@ -941,6 +1035,31 @@ def context_for(cfg, ch, room, stk):
     by_day = {}
     for m in msgs:
         by_day.setdefault(day_key(cfg, m.get("ts")), []).append(m)
+
+    # 고치거나 지운 날짜: 요약 다시 만들고 장기 기억에서도 반영
+    fixes = []
+    for d in sorted(set(mem["dirty"])):
+        if d >= today:
+            mem["today"] = {}
+        elif d in mem["days"]:
+            old = mem["days"][d]
+            try:
+                new = summarize_day(cfg, ch, d, by_day[d], stk) if by_day.get(d) else ""
+            except (Fail, SystemExit) as e:
+                print("고친 날짜 요약 실패:", e)
+                continue
+            mem["days"][d] = new
+            if (old or "").strip():
+                fixes.append((d, old, new))
+            print("고친 날짜 다시 요약:", d)
+        mem["dirty"].remove(d)
+        changed = True
+    if fixes and mem["long"].strip():
+        try:
+            mem["long"] = fix_long(cfg, ch, mem["long"], fixes)
+            print("장기 기억에서 고친 내용 반영")
+        except (Fail, SystemExit) as e:
+            print("장기 기억 반영 실패:", e)
 
     # 지난 날짜 요약 (오래된 날부터, 한 번에 3일까지)
     added = []
@@ -975,7 +1094,29 @@ def context_for(cfg, ch, room, stk):
         except (Fail, SystemExit) as e:
             print("오늘 요약 실패:", e)
 
-    return recent, memory_text(mem, today), (mem if changed else None)
+    return mem if changed else None
+
+
+def refresh_memory(cfg, ch, stk):
+    """답장 보낸 다음에 기억 정리 (앱은 이걸 안 기다림)"""
+    rid = ch["id"]
+    try:
+        room = load_room(rid)
+        mem = update_memory(cfg, ch, room, stk)
+    except (Fail, SystemExit) as e:
+        print("기억 정리 실패:", e)
+        return
+    if not mem:
+        return
+    done = set(norm_memory(room.get("memory"))["dirty"]) - set(mem["dirty"])
+
+    def apply():
+        r = load_room(rid)
+        cur = norm_memory(r.get("memory"))
+        mem["dirty"] = [d for d in cur["dirty"] if d not in done]
+        r["memory"] = mem
+        write_enc(room_path(rid), r)
+    commit_with_retry(apply, f"memory: {rid}")
 
 
 def is_asleep(cfg, ch):
@@ -1043,8 +1184,9 @@ def run_chat(cfg, ch, stk, from_cron=False):
             m["yt"] = got
             yt_updates[m["id"]] = got
 
-    context, summary, new_memory = context_for(cfg, ch, room, stk)
-    rules = chat_rules(cfg, stk)
+    context, summary, new_memory = context_for(cfg, ch, room, stk, summarize=False)
+    k = pick_count(cfg)
+    rules = chat_rules(cfg, stk, k)
     me_name = ch.get("myName") or "상대"
     last_char = next((i for i in range(len(talk) - 1, -1, -1) if talk[i].get("role") == "char"), None)
     if last_char is not None and last_char + 1 < len(talk):
@@ -1092,6 +1234,7 @@ def run_chat(cfg, ch, stk, from_cron=False):
 
         commit_with_retry(apply_ignore, f"chat: {rid} 읽씹")
         print("읽씹")
+        refresh_memory(cfg, ch, stk)
         return
     reply = reply.replace("(읽씹)", "")
     delay, reply = pull_delay(reply)
@@ -1101,7 +1244,7 @@ def run_chat(cfg, ch, stk, from_cron=False):
     elif forced is not None:
         delay = forced
     print("답텀:", delay, "분")
-    parsed = parse_reply(reply, ch, cfg, stk)
+    parsed = parse_reply(reply, ch, cfg, stk, limit=k)
     reacts = [i["react"] for i in parsed if i.get("kind") == "react"]
     parsed = [i for i in parsed if i.get("kind") != "react"]
     react_to = next((m for m in reversed(talk) if m.get("role") == "me"), None) if reacts else None
@@ -1129,7 +1272,7 @@ def run_chat(cfg, ch, stk, from_cron=False):
             reply = pull_promise(pull_delay(call_ai(cfg, system, turns, 1024).replace("(읽씹)", ""))[1])[1]
         except Fail as e:
             die(str(e))
-        items = drop_repeats(parse_reply(reply, ch, cfg, stk), room["messages"]) or parse_reply(reply, ch, cfg, stk)
+        items = drop_repeats(parse_reply(reply, ch, cfg, stk, limit=k), room["messages"]) or parse_reply(reply, ch, cfg, stk, limit=k)
     if not items:
         die("AI가 빈 답장을 줬어요")
     items = [i for i in items if i.get("kind") != "react"]
@@ -1178,6 +1321,7 @@ def run_chat(cfg, ch, stk, from_cron=False):
     else:
         # 알림은 따로 기다리는 작업이 보냄: 도착 시각 지나서 앱이 "봤음"을 안 적었으면 알림
         set_output(wait=max(10, int((base - now_ms()) / 1000) + 15), first=new_msgs[0]["id"])
+    refresh_memory(cfg, ch, stk)
 
 
 # ---------------------------------------------------------------- 모드: 늦은 답장 알림
@@ -1234,8 +1378,11 @@ def run_call(cfg, ch, stk):
         commit_with_retry(apply_noanswer, f"call: {rid} 안 받음")
         print("자는 중이라 전화 안 받음")
         return
-    context, summary, new_memory = context_for(cfg, ch, room, stk)
-    system = build_system(cfg, ch, summary, stk, call_rules(ch, first, live.get("dir") == "in", bool(live.get("video"))))
+    context, summary, new_memory = context_for(cfg, ch, room, stk, summarize=False)
+    k = pick_count(cfg, call=True)
+    rules = call_rules(ch, first, live.get("dir") == "in", bool(live.get("video")), k)
+    rules += promise_rules(room).replace("따로 한 줄에", "(통화 중이라도) 따로 한 줄에")
+    system = build_system(cfg, ch, summary, stk, rules)
     turns = to_turns(context, ch, stk)
     if first:
         if turns and turns[-1]["role"] == "user":
@@ -1246,12 +1393,18 @@ def run_call(cfg, ch, stk):
         reply = call_ai(cfg, system, turns, 600)
     except Fail as e:
         die(str(e))
-    items = [{"text": it["text"]} for it in parse_reply(reply, ch, cfg, stk, allow_stickers=False) if "kind" not in it]
+    promise, reply = pull_promise(pull_delay(reply)[1])
+    items = [{"text": it["text"]} for it in parse_reply(reply, ch, cfg, stk, allow_stickers=False, limit=k) if "kind" not in it]
     items = drop_repeats(items, room["messages"]) or items
     if not items:
         die("AI가 빈 답을 줬어요")
     base = now_ms()
     new_msgs = [{"id": new_id("c"), "role": "char", "text": it["text"], "ts": base + i, "callId": cid} for i, it in enumerate(items)]
+    new_promise = None
+    if isinstance(promise, dict):
+        new_promise = {"id": new_id("p"), "at": base + promise["mins"] * 60000, "kind": promise["kind"],
+                       "note": promise["note"], "made": base, "tries": 0}
+        print("약속:", new_promise)
 
     def apply():
         r = load_room(rid)
@@ -1259,11 +1412,18 @@ def run_call(cfg, ch, stk):
         for m in new_msgs:
             if m["id"] not in ids:
                 r["messages"].append(m)
+        if new_promise:
+            r["promise"] = new_promise
+        elif promise == "cancel":
+            r.pop("promise", None)
         if new_memory:
             r["memory"] = new_memory
         write_enc(room_path(rid), r)
 
     commit_with_retry(apply, f"call: {rid}")
+    if new_promise:
+        set_output(follow_wait=max(5, int((new_promise["at"] - now_ms()) / 1000)), follow_id=new_promise["id"])
+    refresh_memory(cfg, ch, stk)
 
 
 # ---------------------------------------------------------------- 모드: 선톡 · 전화 걸기
@@ -1335,15 +1495,16 @@ def proactive_one(cfg, ch, stk, min_hours, chance):
         return
 
     do_call = bool(ch.get("calls")) and random.random() < CALL_CHANCE
+    k = pick_count(cfg, call=do_call)
     context, summary, new_memory = context_for(cfg, ch, room, stk)
     me = ch.get("myName") or "상대"
     situation = f"마지막 연락 후 {gap_text(gap)} 지났다." if last else "아직 한 번도 연락한 적 없다."
     turns = to_turns(context, ch, stk)
     if do_call:
-        extra = call_rules(ch, True, True) + f"\n- {situation} 네가 먼저 전화를 건 이유가 드러나게 첫 마디를 한다."
+        extra = call_rules(ch, True, True, False, k) + f"\n- {situation} 네가 먼저 전화를 건 이유가 드러나게 첫 마디를 한다."
         ask = "(전화 연결됨)"
     else:
-        extra = chat_rules(cfg, stk) + (f"\n- 지금은 네가 {me}에게 먼저 연락하는 순간이다. {situation}\n"
+        extra = chat_rules(cfg, stk, k) + (f"\n- 지금은 네가 {me}에게 먼저 연락하는 순간이다. {situation}\n"
                                          "- 캐릭터답게 자연스럽게 먼저 말을 건다. 지금 연락하는 게 어색하면 '(패스)'만 쓴다.")
         ask = f"({ch['name']}가 먼저 연락할 차례)"
     if turns and turns[-1]["role"] == "user":
@@ -1355,7 +1516,7 @@ def proactive_one(cfg, ch, stk, min_hours, chance):
     if "(패스)" in reply or not reply.strip():
         print(ch["name"], "패스")
         return
-    items = [i for i in parse_reply(reply, ch, cfg, stk, allow_stickers=not do_call) if i.get("kind") != "react"]
+    items = [i for i in parse_reply(reply, ch, cfg, stk, allow_stickers=not do_call, limit=k) if i.get("kind") != "react"]
     for i in items:
         i.pop("quote", None)
     items = drop_repeats(items, room["messages"])
@@ -1427,6 +1588,7 @@ def keep_promise(cfg, ch, stk, pid, allow_hitch=True):
     what = p.get("note") or kind
     turns = to_turns(context, ch, stk)
     hitch = allow_hitch and p.get("tries", 0) == 0 and random.random() < HITCH_CHANCE
+    k = pick_count(cfg, call=(p["kind"] == "call" and not hitch))
     if hitch:
         extra = chat_rules(cfg, stk, 2) + (
             f"\n- 너는 {me}에게 지금 '{what}'({kind})를 하기로 했는데, 막 하려던 참에 갑자기 사정이 생겼다. "
@@ -1436,11 +1598,11 @@ def keep_promise(cfg, ch, stk, pid, allow_hitch=True):
         ask = f"({ch['name']}가 약속한 {kind}를 하려는데 사정이 생김)"
         call_now = False
     elif p["kind"] == "call":
-        extra = call_rules(ch, True, True) + f"\n- 아까 약속한 대로 지금 {me}에게 전화를 걸었다 ('{what}'). 약속한 전화라는 게 자연스럽게 드러나게 첫 마디를 한다."
+        extra = call_rules(ch, True, True, False, k) + f"\n- 아까 약속한 대로 지금 {me}에게 전화를 걸었다 ('{what}'). 약속한 전화라는 게 자연스럽게 드러나게 첫 마디를 한다."
         ask = "(전화 연결됨)"
         call_now = True
     else:
-        extra = chat_rules(cfg, stk) + f"\n- 아까 약속한 대로 지금 {me}에게 문자를 보낸다 ('{what}'). 약속을 지키는 메시지다."
+        extra = chat_rules(cfg, stk, k) + f"\n- 아까 약속한 대로 지금 {me}에게 문자를 보낸다 ('{what}'). 약속을 지키는 메시지다."
         ask = f"({ch['name']}가 약속한 문자를 보낼 차례)"
         call_now = False
     if turns and turns[-1]["role"] == "user":
@@ -1451,7 +1613,7 @@ def keep_promise(cfg, ch, stk, pid, allow_hitch=True):
     reply = call_ai(cfg, system, turns, 600 if call_now else 1024)
     reply = pull_delay(reply)[1]
     newp, reply = pull_promise(reply)
-    items = [i for i in parse_reply(reply, ch, cfg, stk, allow_stickers=not call_now) if i.get("kind") != "react"]
+    items = [i for i in parse_reply(reply, ch, cfg, stk, allow_stickers=not call_now, limit=None if hitch else k) if i.get("kind") != "react"]
     for i in items:
         i.pop("quote", None)
     if not items:
@@ -1575,6 +1737,7 @@ def main():
     if not cfg:
         die("data/config.json 이 없어요. 앱에서 먼저 연결하세요")
     stk = read_enc(STICKERS_PATH, {"items": []})
+    _TZ["tz"] = tz_now(cfg).tzinfo
 
     if a.mode == "stickers":
         run_stickers(cfg)
