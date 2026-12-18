@@ -640,10 +640,10 @@ function openRoom(id) {
   const c = charOf(id);
   if (!c) return;
   showScreen('vChat');
-  CUR = id;
-  closeSearch();
   $('#chatTitle').textContent = c.name;
   setAvatar($('#chatAvatar'), c);
+  CUR = id;
+  closeSearch();
   rt(id).seen = null;
   render(true);
   loadRoom(id).then(() => { if (CUR === id) { rt(id).seen = null; render(); checkUnanswered(id); checkRinging(id); } }).catch(() => {});
@@ -1569,6 +1569,7 @@ async function sendGame(id, type) {
 function openGame(id, gid) {
   const g = roomOf(id).games[gid];
   if (!g) { toast('게임 정보를 찾을 수 없어요'); return; }
+  if (!Games.fits(g.type, g.state)) { g.state = Games.newState(g.type); g.status = 'playing'; g.winner = null; }
   const c = charOf(id);
   $('#gameScreen').hidden = false;
   $('#gameTitle').textContent = gameName(g.type) + ' · ' + c.name;

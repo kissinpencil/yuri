@@ -776,7 +776,15 @@ const Games = (() => {
 
   /* ---------- 채팅에 뜨는 게임 카드 그림 ---------- */
   const thumbCache = new Map();
+  // 저장된 판이 그 게임 모양이 맞는지 (예전에 우노가 오목판으로 저장된 경우 등)
+  function fits(type, st) {
+    if (!st || typeof st !== 'object') return false;
+    if (type === 'pool') return Array.isArray(st.balls);
+    if (type === 'uno') return Array.isArray(st.discard) && !!st.hands;
+    return Array.isArray(st.board) && Array.isArray(st.moves);
+  }
   function thumb(type, st, key) {
+    if (!fits(type, st)) { st = newState(type); key = key + ':fresh'; }
     const sig = key + ':' + (type === 'pool'
       ? (st.shots || 0) + ':' + st.balls.filter((b) => b.in).length + ':' + (st.winner || 0)
       : type === 'uno' ? st.discard.length + ':' + (st.winner || 0)
@@ -835,5 +843,5 @@ const Games = (() => {
     return url;
   }
 
-  return { newState, open, close, thumb, _Pool: Pool, _Omok: Omok };
+  return { newState, open, close, thumb, fits, _Pool: Pool, _Omok: Omok };
 })();
