@@ -44,7 +44,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install
-        run: pip install --quiet cryptography
+        run: pip install --quiet --disable-pip-version-check cryptography
 
       - name: Reply
         id: r
@@ -72,7 +72,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install
-        run: pip install --quiet cryptography
+        run: pip install --quiet --disable-pip-version-check cryptography
 
       - name: Notify
         env:
@@ -99,7 +99,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install
-        run: pip install --quiet cryptography
+        run: pip install --quiet --disable-pip-version-check cryptography
 
       - name: Keep promise
         env:
