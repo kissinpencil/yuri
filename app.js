@@ -69,15 +69,55 @@ function saveRoom(id, mutate, message) {
       if (!obj.games) obj.games = {};
       return mutate(obj);
     }, message || 'chat', emptyRoom);
-    ROOMS[id] = r.obj;
+    // 뒤에 저장이 더 줄 서 있으면(연달아 지우기 등) 화면은 그대로 두고 마지막 저장 결과만 반영
+    if (saveChains[id] === p && !(r.unchanged && looksOlder(id, dropGone(id, r.obj)))) ROOMS[id] = dropGone(id, r.obj);
     return r.obj;
   });
   saveChains[id] = p;
   return p;
 }
+// 지우거나 고친 직후에 옛날 내용이 다시 덮어쓰지 않게
+function touched(id, goneIds) {
+  const r = rt(id);
+  r.mutAt = Date.now();
+  if (goneIds) {
+    r.gone = r.gone || new Map();
+    goneIds.forEach((x) => r.gone.set(x, Date.now() + 3 * 60000));
+  }
+}
+// 깃허브가 잠깐 옛날 파일을 줄 때가 있음 → 지금 화면보다 뒤처진 내용이면 무시하고 조금 뒤 다시 읽기
+function looksOlder(id, obj) {
+  const cur = ROOMS[id];
+  if (!cur || !cur.messages) return false;
+  const have = new Set(obj.messages.map((m) => m.id));
+  const gone = rt(id).gone;
+  const missing = cur.messages.some((m) => !have.has(m.id) && !(gone && gone.has(m.id)) && !(m.ts > Date.now()));
+  const undone = Object.entries(cur.games || {}).some(([k, g]) => g && g.status === 'done' && obj.games && obj.games[k] && obj.games[k].status !== 'done');
+  return missing || undone;
+}
+function dropGone(id, obj) {
+  const rr = rt(id);
+  if (rr.gone && rr.gone.size) {
+    const now = Date.now();
+    for (const [k, t] of rr.gone) if (t < now) rr.gone.delete(k);
+    obj.messages = obj.messages.filter((m) => !rr.gone.has(m.id) && !(m.callId && rr.gone.has('call:' + m.callId)) && !(m.gid && rr.gone.has('game:' + m.gid)));
+  }
+  return obj;
+}
 async function loadRoom(id) {
+  const rr = rt(id);
+  try { await saveChains[id]; } catch (_) {}
+  const started = Date.now();
   const r = await readFile(roomPath(id));
-  ROOMS[id] = r && r.obj && Array.isArray(r.obj.messages) ? r.obj : emptyRoom();
+  if (rr.mutAt && started < rr.mutAt + 1500) return ROOMS[id];  // 읽는 사이 내가 고쳤으면 옛날 내용 버림
+  const obj = r && r.obj && Array.isArray(r.obj.messages) ? r.obj : emptyRoom();
+  if (r && looksOlder(id, dropGone(id, obj)) && (rr.staleTries || 0) < 3) {
+    rr.staleTries = (rr.staleTries || 0) + 1;
+    await sleep(1500);
+    return loadRoom(id);
+  }
+  rr.staleTries = 0;
+  ROOMS[id] = dropGone(id, obj);
   const ids = new Set(ROOMS[id].messages.map((m) => m.id));
   rt(id).outbox = rt(id).outbox.filter((m) => !ids.has(m.id));
   scheduleLater(id);
@@ -906,6 +946,7 @@ async function deleteGame(id, mid) {
   const msg = room.messages.find((x) => x.id === mid);
   if (!msg) return;
   const gid = msg.gid;
+  touched(id, [mid, 'game:' + gid]);
   room.messages = room.messages.filter((x) => x.id !== mid && !(gid && x.gid === gid));
   if (gid) delete room.games[gid];
   if (CUR === id) render();
@@ -925,6 +966,7 @@ async function deleteCall(id, mid) {
   const rec = room.messages.find((x) => x.id === mid);
   if (!rec) return;
   const cid = rec.callId;
+  touched(id, [mid, 'call:' + cid]);
   const gone = (x) => x.id === mid || (cid && x.callId === cid);
   room.messages = room.messages.filter((x) => !gone(x));
   if (CUR === id) render();
@@ -1090,6 +1132,7 @@ function editMsg(id, mid, after) {
     const room = roomOf(id);
     m.text = first; m.edited = true;
     room.messages.splice(room.messages.indexOf(m) + 1, 0, ...extra);
+    touched(id);
     closeSheet();
     redraw();
     try {
@@ -1110,6 +1153,7 @@ async function deleteMsg(id, mid, after) {
   closeSheet();
   const room = roomOf(id);
   room.messages = room.messages.filter((x) => x.id !== mid);
+  touched(id, [mid]);
   const redraw = () => { if (CUR === id) render(); if (after) after(); };
   redraw();
   try {

@@ -118,17 +118,18 @@ async function writeFile(path, obj, sha, message) {
 // 받아오기 → 다시 적용 → 올리기. 부딪히면 재시도.
 async function updateFile(path, mutate, message, fallback) {
   let lastErr;
-  for (let i = 0; i < 6; i++) {
+  // 답장·기억 정리가 같은 파일을 막 고친 직후엔 깃허브가 옛날 내용을 잠깐 줄 때가 있어서 넉넉히 다시 시도
+  for (let i = 0; i < 10; i++) {
     const cur = await readFile(path);
     const obj = cur ? cur.obj : fallback();
     const r = mutate(obj);
-    if (r === false) return { obj, sha: cur && cur.sha };
+    if (r === false) return { obj, sha: cur && cur.sha, unchanged: true };
     try {
       const sha = await writeFile(path, obj, cur ? cur.sha : null, message);
       return { obj, sha };
     } catch (e) {
       lastErr = e;
-      if (e.status === 409 || e.status === 422) { await sleep(500 + i * 700); continue; }
+      if (e.status === 409 || e.status === 422) { await sleep(800 + i * 900); continue; }
       throw e;
     }
   }
