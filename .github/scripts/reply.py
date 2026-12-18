@@ -709,6 +709,7 @@ def call_rules(ch, first, incoming, video=False, k=3):
              f"- 실제로 말하는 것처럼 짧게. 이번엔 {k}줄 이하 (넘친 줄은 잘림). 1줄이면 충분할 땐 1줄만. 문장마다 줄바꿈.\n"
              "- 이모티콘, 지문, 괄호, 이름 표시 없이 입으로 하는 말만 쓴다.")
     s += "\n- 네가 최근에 한 말(아래 [최근 네가 한 말])과 같은 내용·같은 표현을 다시 하지 않는다. 대화를 앞으로 진행한다."
+    s += "\n- 말하는 대사라서 마침표(.)를 쓰지 않는다. 물음표·느낌표·말줄임(……)은 써도 된다."
     if first:
         s += "\n- 지금은 전화를 받은(건) 직후의 첫 마디다."
     return s
@@ -823,6 +824,14 @@ def norm_react(e):
     if e in ("?", "？") or e.startswith("❓"):
         return "❓"
     return e if e in REACTIONS else None
+
+
+LONE_DOT = re.compile(r"(?<![.…])\.(?![.…\d])")
+
+
+def no_period(t):
+    """통화 대사: 마침표(.) 빼기. 말줄임(…, ...)은 그대로"""
+    return re.sub(r"\s{2,}", " ", LONE_DOT.sub("", t)).strip()
 
 
 STAMP = re.compile(r"^\[\s*\d{1,2}\s*:\s*\d{2}\s*\]\s*")
@@ -1394,7 +1403,8 @@ def run_call(cfg, ch, stk):
     except Fail as e:
         die(str(e))
     promise, reply = pull_promise(pull_delay(reply)[1])
-    items = [{"text": it["text"]} for it in parse_reply(reply, ch, cfg, stk, allow_stickers=False, limit=k) if "kind" not in it]
+    items = [{"text": no_period(it["text"])} for it in parse_reply(reply, ch, cfg, stk, allow_stickers=False, limit=k) if "kind" not in it]
+    items = [it for it in items if it["text"]]
     items = drop_repeats(items, room["messages"]) or items
     if not items:
         die("AI가 빈 답을 줬어요")
@@ -1526,7 +1536,7 @@ def proactive_one(cfg, ch, stk, min_hours, chance):
 
     if do_call:
         cid = new_id("k")
-        ringing = {"callId": cid, "at": base, "lines": [it["text"] for it in items if "kind" not in it]}
+        ringing = {"callId": cid, "at": base, "lines": [no_period(it["text"]) for it in items if "kind" not in it and no_period(it["text"])]}
 
         def apply():
             r = load_room(rid)
@@ -1622,7 +1632,7 @@ def keep_promise(cfg, ch, stk, pid, allow_hitch=True):
 
     if call_now:
         cid = new_id("k")
-        ringing = {"callId": cid, "at": base, "lines": [it["text"] for it in items if "kind" not in it]}
+        ringing = {"callId": cid, "at": base, "lines": [no_period(it["text"]) for it in items if "kind" not in it and no_period(it["text"])]}
 
         def put(r):
             r["ringing"] = ringing
